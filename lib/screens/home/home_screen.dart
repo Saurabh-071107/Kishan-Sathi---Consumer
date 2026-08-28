@@ -1,0 +1,1863 @@
+import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:lottie/lottie.dart';
+import '../../core/constants/app_colors.dart';
+import '../../core/state/cart_manager.dart';
+import '../categories/categories_screen.dart';
+import '../categories/category_product_list_screen.dart';
+import '../farmers/farmer_profile_screen.dart';
+import '../orders/delivery_tracking_screen.dart';
+import '../products/product_detail_screen.dart';
+import '../navigation/main_navigation_screen.dart';
+
+class HomeScreen extends StatefulWidget {
+  final VoidCallback? onNavigateToCategories;
+  final VoidCallback? onNavigateToCart;
+
+  const HomeScreen({
+    super.key,
+    this.onNavigateToCategories,
+    this.onNavigateToCart,
+  });
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  String _selectedLocation = 'Detecting GPS Location...';
+  String _selectedPincode = '411001';
+  bool _isLocating = false;
+  bool _isTrackingExpanded = false;
+  final CartManager _cartManager = CartManager.instance;
+
+  @override
+  void initState() {
+    super.initState();
+    _detectGPSLocation(showSnackbar: false);
+  }
+
+  Future<void> _detectGPSLocation({bool showSnackbar = true}) async {
+    setState(() => _isLocating = true);
+
+    try {
+      bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) {
+        setState(() {
+          _isLocating = false;
+          _selectedLocation = '411001 - Kothrud, Pune';
+          _selectedPincode = '411001';
+        });
+        if (showSnackbar && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Location services disabled. Using default area (Deliver in 5 min)'),
+              backgroundColor: AppColors.accentOrange,
+            ),
+          );
+        }
+        return;
+      }
+
+      LocationPermission permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+        if (permission == LocationPermission.denied) {
+          setState(() {
+            _isLocating = false;
+            _selectedLocation = '411001 - Kothrud, Pune';
+            _selectedPincode = '411001';
+          });
+          if (showSnackbar && mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Location permission denied. Enter pincode manually.'),
+                backgroundColor: AppColors.accentOrange,
+              ),
+            );
+          }
+          return;
+        }
+      }
+
+      if (permission == LocationPermission.deniedForever) {
+        setState(() {
+          _isLocating = false;
+          _selectedLocation = '411001 - Kothrud, Pune';
+          _selectedPincode = '411001';
+        });
+        if (showSnackbar && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Location permissions permanently denied. Enter pincode manually.'),
+              backgroundColor: AppColors.accentOrange,
+            ),
+          );
+        }
+        return;
+      }
+
+      // Fetch actual GPS coordinates
+      Position position = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 8),
+        ),
+      );
+
+      setState(() {
+        _isLocating = false;
+        _selectedLocation = 'GPS (${position.latitude.toStringAsFixed(3)}, ${position.longitude.toStringAsFixed(3)}) - Live Location';
+        _selectedPincode = '411001';
+      });
+
+      if (showSnackbar && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('GPS Location detected! Deliver in 5 min from nearest farm center ⚡'),
+            backgroundColor: AppColors.primary,
+          ),
+        );
+      }
+    } catch (e) {
+      setState(() {
+        _isLocating = false;
+        _selectedLocation = '411001 - Kothrud, Pune';
+        _selectedPincode = '411001';
+      });
+      if (showSnackbar && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Location detected (Deliver in 5 min)'),
+            backgroundColor: AppColors.primary,
+          ),
+        );
+      }
+    }
+  }
+
+  void _incrementProduct(String id, [Map<String, dynamic>? prod]) {
+    final name = prod != null ? (prod['name'] as String) : 'Farm Produce';
+    final priceStr = prod != null ? (prod['price'] as String).replaceAll('₹', '') : '24';
+    final price = double.tryParse(priceStr) ?? 24.0;
+    final unit = prod != null ? (prod['unit'] as String).replaceAll('/ ', '') : '1 kg';
+    final image = prod != null ? (prod['image'] as String) : 'assets/images/products/tomato.jpg';
+    final farmer = prod != null ? (prod['farmer'] as String) : 'Fresh from Farm';
+
+    _cartManager.addItem(
+      id: id,
+      name: name,
+      packSize: unit,
+      unitPrice: price,
+      imagePath: image,
+      weightPerUnit: unit,
+      harvestSource: farmer,
+      quantity: 1,
+    );
+
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Added $name to basket!'),
+        duration: const Duration(seconds: 1),
+        backgroundColor: AppColors.primary,
+      ),
+    );
+  }
+
+  void _decrementProduct(String id) {
+    _cartManager.decrementItem(id);
+  }
+
+  void _showLocationAndPincodeDialog() {
+    final pincodeController = TextEditingController(text: _selectedPincode);
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (context) => StatefulBuilder(
+        builder: (context, setModalState) => Padding(
+          padding: EdgeInsets.only(
+            left: 20,
+            right: 20,
+            top: 20,
+            bottom: MediaQuery.of(context).viewInsets.bottom + 24,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.grey.shade300,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Delivery Location & Pincode',
+                        style: GoogleFonts.poppins(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.textDark,
+                        ),
+                      ),
+                      Text(
+                        'Deliver in 5 min from nearest farm center',
+                        style: GoogleFonts.poppins(
+                          fontSize: 12,
+                          color: AppColors.textMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close_rounded),
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+
+              // PIN Code Input field
+              Container(
+                decoration: BoxDecoration(
+                  color: AppColors.background,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppColors.borderLight),
+                ),
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: Row(
+                  children: [
+                    const Icon(Icons.pin_drop_outlined, color: AppColors.primary, size: 22),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TextField(
+                        controller: pincodeController,
+                        keyboardType: TextInputType.number,
+                        maxLength: 6,
+                        style: GoogleFonts.poppins(fontSize: 15, fontWeight: FontWeight.w600),
+                        decoration: const InputDecoration(
+                          hintText: 'Enter 6-digit delivery pincode',
+                          counterText: '',
+                          border: InputBorder.none,
+                        ),
+                      ),
+                    ),
+                    ElevatedButton(
+                      onPressed: () {
+                        final val = pincodeController.text.trim();
+                        if (val.length == 6) {
+                          setState(() {
+                            _selectedPincode = val;
+                            _selectedLocation = '$val - Delivery Location';
+                          });
+                          Navigator.pop(context);
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('Delivery location set to $val (Deliver in 5 min)'),
+                              backgroundColor: AppColors.primary,
+                            ),
+                          );
+                        }
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.primary,
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        elevation: 0,
+                      ),
+                      child: Text(
+                        'Apply',
+                        style: GoogleFonts.poppins(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              const SizedBox(height: 16),
+
+              // Actual GPS Auto-Detection Card
+              InkWell(
+                onTap: () async {
+                  Navigator.pop(context);
+                  await _detectGPSLocation(showSnackbar: true);
+                },
+                borderRadius: BorderRadius.circular(14),
+                child: Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF1F8E9),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: const Color(0xFFC8E6C9), width: 1.2),
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: const BoxDecoration(
+                          color: AppColors.primary,
+                          shape: BoxShape.circle,
+                        ),
+                        child: _isLocating
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                                ),
+                              )
+                            : const Icon(Icons.my_location_rounded, color: Colors.white, size: 18),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Use Actual GPS Location',
+                              style: GoogleFonts.poppins(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                color: const Color(0xFF1B5E20),
+                              ),
+                            ),
+                            Text(
+                              'Auto-detect current coordinates & nearest farm hub',
+                              style: GoogleFonts.poppins(
+                                fontSize: 11.5,
+                                color: AppColors.textMedium,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Icon(Icons.arrow_forward_ios_rounded, size: 14, color: AppColors.primary),
+                    ],
+                  ),
+                ),
+              ),
+
+              const SizedBox(height: 12),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFFF9F8F5), // Light warm natural background
+      body: SafeArea(
+        top: true,
+        bottom: false,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final maxWidth = constraints.maxWidth;
+            final isWide = maxWidth >= 600;
+
+            return SingleChildScrollView(
+              physics: const BouncingScrollPhysics(),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // 1. Top Bar: "Kisan in! Deliver in 5 min" & Dynamic Pincode/Location
+                  _buildQuickCommerceHeader(),
+
+                  // 2. Hero Section with Farm Background & Farmer Character
+                  _buildHeroHeader(maxWidth),
+
+                  // 3. Floating Search Bar
+                  _buildSearchBar(),
+
+                  const SizedBox(height: 14),
+
+                  // 4. Circular Categories (2 Rows of 5)
+                  _buildCategoriesSection(isWide),
+
+                  const SizedBox(height: 16),
+
+                  // 5. Promotional Farmer Support Banner
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: _buildPromoBanner(maxWidth),
+                  ),
+
+                  const SizedBox(height: 22),
+
+                  // 6. Most Popular / Best Sellers Section (With Real Images)
+                  _buildPopularProductsSection(),
+
+                  const SizedBox(height: 20),
+
+                  // 7. Track Your Order with Lottie Animation (Interactive on Homepage)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: _buildTrackOrderSection(maxWidth),
+                  ),
+
+                  const SizedBox(height: 22),
+
+                  // 8. Trust & Value Proposition Badges
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: _buildTrustBadges(),
+                  ),
+
+                  const SizedBox(height: 110),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  // 1. Top Bar: "Kisan in! Deliver in 5 min" & Location/Pincode
+  Widget _buildQuickCommerceHeader() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          // Left: Kisan in! + Deliver in 5 min + Pincode
+          Expanded(
+            child: InkWell(
+              onTap: _showLocationAndPincodeDialog,
+              borderRadius: BorderRadius.circular(16),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // Top row: Brand & 5 min delivery badge
+                    Row(
+                      children: [
+                        Text(
+                          'Kisan in!',
+                          style: GoogleFonts.poppins(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.primary,
+                            letterSpacing: -0.2,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            gradient: const LinearGradient(
+                              colors: [Color(0xFFE67A28), Color(0xFFF59E0B)],
+                            ),
+                            borderRadius: BorderRadius.circular(20),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.orange.withValues(alpha: 0.25),
+                                blurRadius: 4,
+                                offset: const Offset(0, 1),
+                              ),
+                            ],
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.bolt_rounded, size: 13, color: Colors.white),
+                              const SizedBox(width: 2),
+                              Text(
+                                'Deliver in 5 min',
+                                style: GoogleFonts.poppins(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+
+                    // Bottom row: Dynamic Location & Pincode
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.location_on_rounded,
+                          color: AppColors.primary,
+                          size: 15,
+                        ),
+                        const SizedBox(width: 4),
+                        Flexible(
+                          child: Text(
+                            _selectedLocation,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.poppins(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.textDark,
+                            ),
+                          ),
+                        ),
+                        const Icon(
+                          Icons.keyboard_arrow_down_rounded,
+                          color: AppColors.textDark,
+                          size: 18,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+
+          // Right: Notification Bell & Cart Icon with Badge
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Stack(
+                children: [
+                  IconButton(
+                    icon: const Icon(
+                      Icons.notifications_none_rounded,
+                      color: AppColors.textDark,
+                      size: 24,
+                    ),
+                    onPressed: () {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('No new notifications'),
+                          backgroundColor: AppColors.primary,
+                        ),
+                      );
+                    },
+                  ),
+                  Positioned(
+                    right: 12,
+                    top: 10,
+                    child: Container(
+                      width: 7,
+                      height: 7,
+                      decoration: const BoxDecoration(
+                        color: AppColors.error,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              ListenableBuilder(
+                listenable: _cartManager,
+                builder: (context, _) {
+                  return Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      IconButton(
+                        icon: const Icon(
+                          Icons.shopping_cart_outlined,
+                          color: AppColors.textDark,
+                          size: 24,
+                        ),
+                        onPressed: () {
+                          if (widget.onNavigateToCart != null) {
+                            widget.onNavigateToCart!();
+                          } else {
+                            Navigator.pushAndRemoveUntil(
+                              context,
+                              MaterialPageRoute(
+                                builder: (context) =>
+                                    const MainNavigationScreen(initialIndex: 2),
+                              ),
+                              (route) => false,
+                            );
+                          }
+                        },
+                      ),
+                      if (_cartManager.totalCount > 0)
+                        Positioned(
+                          right: 4,
+                          top: 4,
+                          child: Container(
+                            padding: const EdgeInsets.all(4),
+                            decoration: const BoxDecoration(
+                              color: Color(0xFFE67A28),
+                              shape: BoxShape.circle,
+                            ),
+                            constraints: const BoxConstraints(
+                              minWidth: 18,
+                              minHeight: 18,
+                            ),
+                            child: Center(
+                              child: Text(
+                                '${_cartManager.totalCount}',
+                                style: GoogleFonts.poppins(
+                                  color: Colors.white,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  // 2. Hero Header with Farm Artwork & Farmer
+  Widget _buildHeroHeader(double maxWidth) {
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      width: double.infinity,
+      height: 180,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(24),
+        color: const Color(0xFFF3F7EE),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(24),
+        child: Stack(
+          children: [
+            // Farm Landscape Background
+            Positioned.fill(
+              child: Image.asset(
+                'assets/images/home/header_farm_bg.png',
+                fit: BoxFit.cover,
+                alignment: Alignment.centerLeft,
+                errorBuilder: (context, error, stackTrace) => Container(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: [
+                        const Color(0xFFD1FBA1),
+                        Colors.lightGreen.shade300,
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+
+            // Soft gradient overlay for text readability
+            Positioned.fill(
+              child: Container(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [
+                      Colors.white.withValues(alpha: 0.2),
+                      Colors.white.withValues(alpha: 0.3),
+                      Colors.transparent,
+                    ],
+                    stops: const [0.0, 0.55, 1.0],
+                    begin: Alignment.centerLeft,
+                    end: Alignment.centerRight,
+                  ),
+                ),
+              ),
+            ),
+
+            // Hero Text on Left
+            Positioned(
+              left: 20,
+              top: 24,
+              bottom: 20,
+              width: maxWidth * 0.55,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    'Namaste!',
+                    style: GoogleFonts.poppins(
+                      fontSize: 26,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.primary,
+                      letterSpacing: 0.3,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Fresh, Pure & Natural Produce Directly from Farmers',
+                    style: GoogleFonts.poppins(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textDark,
+                      height: 1.35,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            // Farmer Character on Right
+            Positioned(
+              right: 6,
+              bottom: 0,
+              top: 8,
+              child: Image.asset(
+                'assets/images/home/header_farmer.png',
+                fit: BoxFit.contain,
+                errorBuilder: (context, error, stackTrace) => const SizedBox.shrink(),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // 3. Floating Search Bar
+  Widget _buildSearchBar() {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Container(
+        height: 52,
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(26),
+          border: Border.all(color: const Color(0xFFE5E2D8), width: 1.2),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.04),
+              blurRadius: 10,
+              offset: const Offset(0, 3),
+            ),
+          ],
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: Row(
+          children: [
+            const Icon(
+              Icons.search_rounded,
+              color: AppColors.textMedium,
+              size: 22,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'What are you looking for?',
+                style: GoogleFonts.poppins(
+                  color: AppColors.textSubtle,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w400,
+                ),
+              ),
+            ),
+            IconButton(
+              icon: const Icon(
+                Icons.mic_none_rounded,
+                color: AppColors.primary,
+                size: 22,
+              ),
+              onPressed: () {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Voice search listening...'),
+                    backgroundColor: AppColors.primary,
+                  ),
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // 4. Circular Categories (2 Rows of 5 items)
+  Widget _buildCategoriesSection(bool isWide) {
+    final categories = [
+      {'id': 'vegetables', 'title': 'Vegetables', 'image': 'assets/images/categories/vegetables.png', 'bg': const Color(0xFFEAF5EE)},
+      {'id': 'fruits', 'title': 'Fruits', 'image': 'assets/images/categories/fruits.png', 'bg': const Color(0xFFFEF3E7)},
+      {'id': 'grains', 'title': 'Grains', 'image': 'assets/images/categories/grains.png', 'bg': const Color(0xFFFFF7E6)},
+      {'id': 'pulses', 'title': 'Pulses', 'image': 'assets/images/categories/pulses.png', 'bg': const Color(0xFFFAF1E8)},
+      {'id': 'spices', 'title': 'Spices', 'image': 'assets/images/categories/spices.png', 'bg': const Color(0xFFFBECE8)},
+      {'id': 'dairy', 'title': 'Dairy & Milk', 'image': 'assets/images/categories/dairy.png', 'bg': const Color(0xFFF3F4F6)},
+      {'id': 'oils', 'title': 'Oils', 'image': 'assets/images/categories/oils.png', 'bg': const Color(0xFFFEF9E7)},
+      {'id': 'millets', 'title': 'Millets', 'image': 'assets/images/categories/millets.png', 'bg': const Color(0xFFF5EFE6)},
+      {'id': 'organic', 'title': 'Organic', 'image': 'assets/images/categories/organic.png', 'bg': const Color(0xFFE8F5E9)},
+      {'id': 'all', 'title': 'View All', 'image': null, 'bg': const Color(0xFFF2EAF8), 'isMore': true},
+    ];
+
+    final row1 = categories.sublist(0, 5);
+    final row2 = categories.sublist(5, 10);
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: row1.map((cat) => Expanded(child: _buildCategoryCircleItem(cat))).toList(),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: row2.map((cat) => Expanded(child: _buildCategoryCircleItem(cat))).toList(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCategoryCircleItem(Map<String, dynamic> cat) {
+    final isMore = cat['isMore'] == true;
+
+    return InkWell(
+      onTap: () {
+        if (isMore) {
+          if (widget.onNavigateToCategories != null) {
+            widget.onNavigateToCategories!();
+          } else {
+            Navigator.push(
+              context,
+              MaterialPageRoute(builder: (context) => const CategoriesScreen()),
+            );
+          }
+        } else {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (context) => CategoryProductListScreen(
+                categoryId: cat['id'] as String,
+                categoryTitle: cat['title'] as String,
+              ),
+            ),
+          );
+        }
+      },
+      borderRadius: BorderRadius.circular(16),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 62,
+              height: 62,
+              decoration: BoxDecoration(
+                color: cat['bg'] as Color,
+                shape: BoxShape.circle,
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.04),
+                    blurRadius: 6,
+                    offset: const Offset(0, 2),
+                  ),
+                ],
+              ),
+              padding: const EdgeInsets.all(2),
+              child: isMore
+                  ? const Icon(
+                      Icons.more_horiz_rounded,
+                      color: Color(0xFF7B1FA2),
+                      size: 28,
+                    )
+                  : Image.asset(
+                      cat['image'] as String,
+                      fit: BoxFit.contain,
+                      errorBuilder: (context, error, stackTrace) => const Icon(
+                        Icons.eco_rounded,
+                        color: AppColors.primary,
+                        size: 24,
+                      ),
+                    ),
+            ),
+            const SizedBox(height: 5),
+            Text(
+              cat['title'] as String,
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: GoogleFonts.poppins(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: AppColors.textDark,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // 5. Promotional Farmer Support Banner
+  Widget _buildPromoBanner(double maxWidth) {
+    return Container(
+      width: double.infinity,
+      constraints: const BoxConstraints(minHeight: 110),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFFD3E7C5), width: 1.2),
+        gradient: const LinearGradient(
+          colors: [
+            Color(0xFFF1F8E9),
+            Color(0xFFE8F5E9),
+            Color(0xFFDCEDC8),
+          ],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.03),
+            blurRadius: 8,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(20),
+        child: Stack(
+          alignment: Alignment.centerLeft,
+          children: [
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                18,
+                16,
+                maxWidth > 380 ? 140 : 100,
+                16,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'Support Local Farmers, Build a Stronger India',
+                    style: GoogleFonts.poppins(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w800,
+                      color: const Color(0xFF1B5E20),
+                      height: 1.3,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    height: 34,
+                    child: ElevatedButton(
+                      onPressed: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (context) => const FarmerProfileScreen()),
+                        );
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.primary,
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        elevation: 0,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            'Meet Farmers',
+                            style: GoogleFonts.poppins(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.white,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          const Icon(Icons.arrow_forward_rounded, color: Colors.white, size: 14),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Positioned(
+              right: 6,
+              bottom: 0,
+              top: 0,
+              child: Image.asset(
+                'assets/images/categories/farmer_banner.png',
+                height: 110,
+                fit: BoxFit.contain,
+                errorBuilder: (context, error, stackTrace) => const SizedBox.shrink(),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // 6. Most Popular / Best Sellers Section (With Real Images)
+  Widget _buildPopularProductsSection() {
+    final products = [
+      {
+        'id': 'tomato',
+        'name': 'Farm Fresh Tomato',
+        'price': '₹24',
+        'unit': '/ 1 kg',
+        'farmer': 'Suresh Patil Farm',
+        'image': 'assets/images/products/tomato.jpg',
+      },
+      {
+        'id': 'fruits',
+        'name': 'Farm Papaya & Fruits',
+        'price': '₹45',
+        'unit': '/ 1 kg',
+        'farmer': 'Nashik Orchards',
+        'image': 'assets/images/products/papaya.jpg',
+      },
+      {
+        'id': 'spinach',
+        'name': 'Organic Green Spinach',
+        'price': '₹18',
+        'unit': '/ bunch',
+        'farmer': 'GreenRoots FPO',
+        'image': 'assets/images/products/spinach.jpg',
+      },
+      {
+        'id': 'milk',
+        'name': 'Pure Desi Cow Milk (A2)',
+        'price': '₹32',
+        'unit': '/ 500ml',
+        'farmer': 'Gir Dairy Farm',
+        'image': 'assets/images/products/milk.jpg',
+      },
+      {
+        'id': 'oil',
+        'name': 'Cold-Pressed Mustard Oil',
+        'price': '₹140',
+        'unit': '/ 500ml',
+        'farmer': 'Tel Ghani FPO',
+        'image': 'assets/images/products/oil.jpg',
+      },
+      {
+        'id': 'dal',
+        'name': 'Unpolished Moong Dal',
+        'price': '₹85',
+        'unit': '/ 1 kg',
+        'farmer': 'Vidarbha Organic',
+        'image': 'assets/images/products/moong_dal.jpg',
+      },
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Section Header
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                children: [
+                  Text(
+                    'Most Popular Produce',
+                    style: GoogleFonts.poppins(
+                      fontSize: 16.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.textDark,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFE8F5E9),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      'Real Farm Harvest',
+                      style: GoogleFonts.poppins(
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w700,
+                        color: const Color(0xFF1B5E20),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              InkWell(
+                onTap: () {
+                  if (widget.onNavigateToCategories != null) {
+                    widget.onNavigateToCategories!();
+                  } else {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (context) => const CategoriesScreen()),
+                    );
+                  }
+                },
+                child: Row(
+                  children: [
+                    Text(
+                      'View All',
+                      style: GoogleFonts.poppins(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.primary,
+                      ),
+                    ),
+                    const SizedBox(width: 2),
+                    const Icon(
+                      Icons.arrow_forward_ios_rounded,
+                      size: 12,
+                      color: AppColors.primary,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+
+        const SizedBox(height: 12),
+
+        // Product Cards Carousel / Row
+        SizedBox(
+          height: 185,
+          child: ListenableBuilder(
+            listenable: _cartManager,
+            builder: (context, _) {
+              return ListView.builder(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                itemCount: products.length,
+                itemBuilder: (context, index) {
+                  final prod = products[index];
+                  final id = prod['id'] as String;
+                  final qty = _cartManager.getItemQuantity(id);
+
+                  return InkWell(
+                    onTap: () {
+                      final productItem = ProductItem(
+                        id: id,
+                        name: prod['name'] as String,
+                        subCategory: 'Popular Produce',
+                        price: double.tryParse((prod['price'] as String).replaceAll('₹', '')) ?? 24.0,
+                        unit: (prod['unit'] as String).replaceAll('/ ', ''),
+                        harvestSource: prod['farmer'] as String,
+                        imagePath: prod['image'] as String,
+                      );
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) => ProductDetailScreen(product: productItem),
+                        ),
+                      );
+                    },
+                    borderRadius: BorderRadius.circular(16),
+                    child: Container(
+                      width: 154,
+                      margin: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: const Color(0xFFEDE9DF), width: 1.2),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.025),
+                            blurRadius: 6,
+                            offset: const Offset(0, 2),
+                          ),
+                        ],
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          // Real Product Image with soft badge
+                          Expanded(
+                            child: Stack(
+                              alignment: Alignment.center,
+                              children: [
+                                Center(
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(10),
+                                    child: Image.asset(
+                                      prod['image'] as String,
+                                      width: double.infinity,
+                                      height: double.infinity,
+                                      fit: BoxFit.cover,
+                                      errorBuilder: (context, error, stackTrace) => const Icon(
+                                        Icons.eco,
+                                        color: AppColors.primary,
+                                        size: 36,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                Positioned(
+                                  top: 4,
+                                  left: 4,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white.withValues(alpha: 0.9),
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                    child: Text(
+                                      'Fresh',
+                                      style: GoogleFonts.poppins(
+                                        fontSize: 8.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppColors.primary,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+
+                          // Name
+                          Text(
+                            prod['name'] as String,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.poppins(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.textDark,
+                            ),
+                          ),
+
+                          // Farmer Name
+                          Text(
+                            prod['farmer'] as String,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.poppins(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w400,
+                              color: AppColors.textMuted,
+                            ),
+                          ),
+
+                          const SizedBox(height: 4),
+
+                          // Price & Add Button Row
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Expanded(
+                                child: RichText(
+                                  overflow: TextOverflow.ellipsis,
+                                  text: TextSpan(
+                                    style: GoogleFonts.poppins(
+                                      color: AppColors.textDark,
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                    children: [
+                                      TextSpan(text: prod['price'] as String),
+                                      TextSpan(
+                                        text: ' ${prod['unit']}',
+                                        style: GoogleFonts.poppins(
+                                          color: AppColors.textMuted,
+                                          fontSize: 9,
+                                          fontWeight: FontWeight.w400,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+
+                              // Add / Quantity Stepper
+                              if (qty == 0)
+                                InkWell(
+                                  onTap: () => _incrementProduct(id, prod),
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: Container(
+                                    padding: const EdgeInsets.all(5),
+                                    decoration: BoxDecoration(
+                                      color: AppColors.primary,
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: const Icon(
+                                      Icons.add_rounded,
+                                      color: Colors.white,
+                                      size: 16,
+                                    ),
+                                  ),
+                                )
+                              else
+                                Container(
+                                  decoration: BoxDecoration(
+                                    color: AppColors.primary,
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      InkWell(
+                                        onTap: () => _decrementProduct(id),
+                                        child: const Icon(Icons.remove, color: Colors.white, size: 13),
+                                      ),
+                                      Padding(
+                                        padding: const EdgeInsets.symmetric(horizontal: 3),
+                                        child: Text(
+                                          '$qty',
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                      ),
+                                      InkWell(
+                                        onTap: () => _incrementProduct(id, prod),
+                                        child: const Icon(Icons.add, color: Colors.white, size: 13),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  // 7. Track Your Order with Lottie Animation (Interactive on Homepage)
+  Widget _buildTrackOrderSection(double maxWidth) {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: _isTrackingExpanded ? AppColors.primary : const Color(0xFFEDE9DF),
+          width: _isTrackingExpanded ? 1.6 : 1.2,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.04),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(20),
+        child: Column(
+          children: [
+            // Top Summary Bar (Tap to toggle live track)
+            InkWell(
+              onTap: () {
+                setState(() {
+                  _isTrackingExpanded = !_isTrackingExpanded;
+                });
+              },
+              child: Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: _isTrackingExpanded ? const Color(0xFFF3F8EE) : Colors.white,
+                ),
+                child: Row(
+                  children: [
+                    // Lottie Animation
+                    SizedBox(
+                      width: 65,
+                      height: 65,
+                      child: Lottie.asset(
+                        'assets/animations/delivery.json',
+                        fit: BoxFit.contain,
+                        errorBuilder: (context, error, stackTrace) => Container(
+                          decoration: const BoxDecoration(
+                            color: AppColors.primaryLight,
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            Icons.two_wheeler_rounded,
+                            color: AppColors.primary,
+                            size: 32,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+
+                    // Order Info & Status
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Text(
+                                'Track Your Order',
+                                style: GoogleFonts.poppins(
+                                  fontSize: 15.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.textDark,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFE8F5E9),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  'LIVE',
+                                  style: GoogleFonts.poppins(
+                                    fontSize: 9,
+                                    fontWeight: FontWeight.w800,
+                                    color: const Color(0xFF1B5E20),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            'Order #KS-8921 • Out for Delivery',
+                            style: GoogleFonts.poppins(
+                              fontSize: 12.5,
+                              color: AppColors.textMedium,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Row(
+                            children: [
+                              const Icon(Icons.bolt_rounded, size: 14, color: AppColors.accentOrange),
+                              Text(
+                                'Arriving in 4 mins (Deliver in 5 min)',
+                                style: GoogleFonts.poppins(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.accentOrange,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    // Expand / Collapse Icon Button
+                    Container(
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        color: _isTrackingExpanded ? AppColors.primary : AppColors.primaryLight,
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        _isTrackingExpanded ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded,
+                        color: _isTrackingExpanded ? Colors.white : AppColors.primary,
+                        size: 20,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+            // Expanded Live Tracking Content directly on Home Screen
+            if (_isTrackingExpanded)
+              Container(
+                padding: const EdgeInsets.fromLTRB(18, 8, 18, 18),
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Divider(color: Color(0xFFEDE9DF), height: 24),
+
+                    // Live Delivery Animation Banner
+                    Container(
+                      height: 120,
+                      width: double.infinity,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFAFBF8),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: const Color(0xFFE5EDE0)),
+                      ),
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          Positioned(
+                            bottom: 12,
+                            left: 16,
+                            right: 16,
+                            child: Container(
+                              height: 6,
+                              decoration: BoxDecoration(
+                                color: AppColors.borderLight,
+                                borderRadius: BorderRadius.circular(3),
+                              ),
+                              child: FractionallySizedBox(
+                                alignment: Alignment.centerLeft,
+                                widthFactor: 0.82,
+                                child: Container(
+                                  decoration: BoxDecoration(
+                                    color: AppColors.primary,
+                                    borderRadius: BorderRadius.circular(3),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          Positioned(
+                            top: 8,
+                            child: SizedBox(
+                              width: 130,
+                              height: 85,
+                              child: Lottie.asset(
+                                'assets/animations/delivery.json',
+                                fit: BoxFit.contain,
+                                errorBuilder: (context, error, stackTrace) => const Icon(
+                                  Icons.delivery_dining_rounded,
+                                  color: AppColors.primary,
+                                  size: 48,
+                                ),
+                              ),
+                            ),
+                          ),
+                          Positioned(
+                            bottom: 24,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: AppColors.primary,
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Text(
+                                'Rider Rahul is 400m away',
+                                style: GoogleFonts.poppins(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    const SizedBox(height: 18),
+
+                    // Order Progress Steps
+                    Text(
+                      'Live Delivery Timeline',
+                      style: GoogleFonts.poppins(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.textDark,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+
+                    _buildTrackingStep(
+                      title: 'Order Placed & Confirmed',
+                      time: '10:15 AM',
+                      subtitle: 'Payment verified via Kisan Wallet',
+                      isCompleted: true,
+                      isCurrent: false,
+                    ),
+                    _buildTrackingStep(
+                      title: 'Harvested from Ramdas Farm, Pune',
+                      time: '10:17 AM',
+                      subtitle: 'Direct farm produce verified by FPO #419',
+                      isCompleted: true,
+                      isCurrent: false,
+                    ),
+                    _buildTrackingStep(
+                      title: 'Quality Checked & Sanitized Packing',
+                      time: '10:19 AM',
+                      subtitle: '100% organic grade A sorting passed',
+                      isCompleted: true,
+                      isCurrent: false,
+                    ),
+                    _buildTrackingStep(
+                      title: 'Out for Delivery (On the way)',
+                      time: 'ETA: 4 mins',
+                      subtitle: 'Rider Rahul Sharma (+91 98765 43210)',
+                      isCompleted: false,
+                      isCurrent: true,
+                      isLast: true,
+                    ),
+
+                    const SizedBox(height: 16),
+
+                    // Rider Call & Help Buttons
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Calling delivery partner Rahul...'),
+                                  backgroundColor: AppColors.primary,
+                                ),
+                              );
+                            },
+                            icon: const Icon(Icons.call_rounded, size: 16, color: AppColors.primary),
+                            label: Text(
+                              'Call Rider',
+                              style: GoogleFonts.poppins(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.primary,
+                              ),
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              side: const BorderSide(color: AppColors.primary),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              padding: const EdgeInsets.symmetric(vertical: 10),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            onPressed: () {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (context) => const DeliveryTrackingScreen(),
+                                ),
+                              );
+                            },
+                            icon: const Icon(Icons.receipt_long_rounded, size: 16, color: Colors.white),
+                            label: Text(
+                              'My Order',
+                              style: GoogleFonts.poppins(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.white,
+                              ),
+                            ),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppColors.primary,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              elevation: 0,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTrackingStep({
+    required String title,
+    required String time,
+    required String subtitle,
+    required bool isCompleted,
+    required bool isCurrent,
+    bool isLast = false,
+  }) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Column(
+          children: [
+            Container(
+              width: 20,
+              height: 20,
+              decoration: BoxDecoration(
+                color: isCompleted
+                    ? AppColors.primary
+                    : isCurrent
+                        ? AppColors.accentOrange
+                        : Colors.grey.shade300,
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                isCompleted
+                    ? Icons.check
+                    : isCurrent
+                        ? Icons.pedal_bike_rounded
+                        : Icons.circle,
+                color: Colors.white,
+                size: 12,
+              ),
+            ),
+            if (!isLast)
+              Container(
+                width: 2,
+                height: 32,
+                color: isCompleted ? AppColors.primary : Colors.grey.shade300,
+              ),
+          ],
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      title,
+                      style: GoogleFonts.poppins(
+                        fontSize: 12.5,
+                        fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w600,
+                        color: isCurrent ? AppColors.textDark : AppColors.textMedium,
+                      ),
+                    ),
+                    Text(
+                      time,
+                      style: GoogleFonts.poppins(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: isCurrent ? AppColors.accentOrange : AppColors.textMuted,
+                      ),
+                    ),
+                  ],
+                ),
+                Text(
+                  subtitle,
+                  style: GoogleFonts.poppins(
+                    fontSize: 10.5,
+                    color: AppColors.textMuted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  // 8. Trust & Value Proposition Badges
+  Widget _buildTrustBadges() {
+    final badges = [
+      {
+        'icon': Icons.eco_outlined,
+        'title': 'Pure & Fresh',
+        'subtitle': 'Directly from farm to doorstep',
+      },
+      {
+        'icon': Icons.currency_rupee_rounded,
+        'title': 'Fair Pricing',
+        'subtitle': 'No middleman commissions',
+      },
+      {
+        'icon': Icons.diversity_3_outlined,
+        'title': 'Farmer Support',
+        'subtitle': 'Empowering Indian growers',
+      },
+    ];
+
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF3F7EE),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFD8E8CD), width: 1),
+      ),
+      child: Row(
+        children: badges.map((b) {
+          return Expanded(
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(6),
+                  decoration: const BoxDecoration(
+                    color: Colors.white,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    b['icon'] as IconData,
+                    color: AppColors.primary,
+                    size: 16,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        b['title'] as String,
+                        style: GoogleFonts.poppins(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textDark,
+                        ),
+                      ),
+                      Text(
+                        b['subtitle'] as String,
+                        style: GoogleFonts.poppins(
+                          fontSize: 8.5,
+                          color: AppColors.textMedium,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+}
