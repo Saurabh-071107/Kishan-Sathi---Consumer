@@ -4,6 +4,7 @@ import '../../core/constants/app_colors.dart';
 import '../../core/state/cart_manager.dart';
 import '../address/select_address_screen.dart';
 import '../categories/categories_screen.dart';
+import '../../core/services/api_service.dart';
 
 class CartScreen extends StatefulWidget {
   final bool isFromBottomNav;
@@ -22,6 +23,25 @@ class CartScreen extends StatefulWidget {
 class _CartScreenState extends State<CartScreen> {
   final CartManager _cartManager = CartManager.instance;
   String _deliveryAddress = '101, Green Vihar Society, Viman Nagar, Pune - 411014';
+  
+  List<dynamic> _recommendedProducts = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _fetchRecommended();
+  }
+  
+  Future<void> _fetchRecommended() async {
+    try {
+      final data = await ApiService().getProduce();
+      setState(() {
+        _recommendedProducts = data.take(6).toList(); // Show top 6 as recommended
+      });
+    } catch (e) {
+      // Ignored
+    }
+  }
 
   Future<void> _openSelectAddressScreen() async {
     if (_cartManager.items.isEmpty) return;
@@ -602,68 +622,19 @@ class _CartScreenState extends State<CartScreen> {
     );
   }
 
-  static const List<Map<String, dynamic>> _recommendedProducts = [
-    {
-      'id': 'rec_tomato',
-      'name': 'Tomato (Desi)',
-      'packSize': '1 kg',
-      'price': 28.0,
-      'imagePath': 'assets/images/products/tomato.jpg',
-      'harvestSource': 'Nashik Farm Direct',
-      'category': 'Vegetables',
-      'tag': 'Fresh Harvest',
-    },
-    {
-      'id': 'rec_potato',
-      'name': 'Potato (Desi)',
-      'packSize': '1 kg',
-      'price': 22.0,
-      'imagePath': 'assets/images/products/potato.jpg',
-      'harvestSource': 'Manchar Soil Farms',
-      'category': 'Vegetables',
-      'tag': 'Best Seller',
-    },
-    {
-      'id': 'rec_onion',
-      'name': 'Onion (Desi)',
-      'packSize': '1 kg',
-      'price': 30.0,
-      'imagePath': 'assets/images/products/onion.jpg',
-      'harvestSource': 'Lasalgaon Mandi Direct',
-      'category': 'Vegetables',
-      'tag': 'Daily Pick',
-    },
-    {
-      'id': 'rec_apple',
-      'name': 'Royal Apple',
-      'packSize': '1 kg (4 pcs)',
-      'price': 140.0,
-      'imagePath': 'assets/images/products/apple.jpg',
-      'harvestSource': 'Kinnaur Orchards',
-      'category': 'Fruits',
-      'tag': 'Sweet & Crisp',
-    },
-    {
-      'id': 'rec_banana',
-      'name': 'Robusta Banana',
-      'packSize': '1 Dozen',
-      'price': 45.0,
-      'imagePath': 'assets/images/products/banana.jpg',
-      'harvestSource': 'Jalgaon Farms',
-      'category': 'Fruits',
-      'tag': 'Natural Ripened',
-    },
-    {
-      'id': 'rec_milk',
-      'name': 'Pure Cow Milk',
-      'packSize': '500 ml',
-      'price': 35.0,
-      'imagePath': 'assets/images/products/milk.jpg',
-      'harvestSource': 'Gir Gaushala Fresh',
-      'category': 'Dairy',
-      'tag': 'Fresh Daily',
-    },
-  ];
+  String _getImageForCategory(String? cat) {
+    if (cat == null) return 'assets/images/categories/vegetables.png';
+    final lower = cat.toLowerCase();
+    if (lower.contains('veg')) return 'assets/images/categories/vegetables.png';
+    if (lower.contains('fruit')) return 'assets/images/categories/fruits.png';
+    if (lower.contains('grain')) return 'assets/images/categories/grains.png';
+    if (lower.contains('pulse')) return 'assets/images/categories/pulses.png';
+    if (lower.contains('spice')) return 'assets/images/categories/spices.png';
+    if (lower.contains('oil')) return 'assets/images/categories/oils.png';
+    if (lower.contains('millet')) return 'assets/images/categories/millets.png';
+    if (lower.contains('dairy')) return 'assets/images/categories/dairy.png';
+    return 'assets/images/categories/vegetables.png';
+  }
 
   Widget _buildEmptyCart() {
     return SingleChildScrollView(
@@ -826,14 +797,14 @@ class _CartScreenState extends State<CartScreen> {
             ),
             itemBuilder: (context, index) {
               final item = _recommendedProducts[index];
-              final String id = item['id'] as String;
-              final String name = item['name'] as String;
-              final String packSize = item['packSize'] as String;
-              final double price = item['price'] as double;
-              final String imagePath = item['imagePath'] as String;
-              final String harvestSource = item['harvestSource'] as String;
-              final String category = item['category'] as String;
-              final String tag = item['tag'] as String;
+              final String id = item['id'].toString();
+              final String name = item['product_name'] ?? 'Product';
+              final double price = (item['price_per_kg'] as num?)?.toDouble() ?? 0.0;
+              final String packSize = '1 kg';
+              final String category = item['category'] ?? 'Category';
+              final String imagePath = _getImageForCategory(category);
+              final String harvestSource = '${item['district'] ?? 'Local'} Farm';
+              final String tag = 'Fresh Harvest';
 
               return Container(
                 decoration: BoxDecoration(

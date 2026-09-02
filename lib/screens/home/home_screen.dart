@@ -10,6 +10,7 @@ import '../farmers/farmer_profile_screen.dart';
 import '../orders/delivery_tracking_screen.dart';
 import '../products/product_detail_screen.dart';
 import '../navigation/main_navigation_screen.dart';
+import '../../core/services/api_service.dart';
 
 class HomeScreen extends StatefulWidget {
   final VoidCallback? onNavigateToCategories;
@@ -31,11 +32,48 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _isLocating = false;
   bool _isTrackingExpanded = false;
   final CartManager _cartManager = CartManager.instance;
+  
+  bool _isLoadingProducts = true;
+  List<Map<String, dynamic>> _popularProducts = [];
 
   @override
   void initState() {
     super.initState();
     _detectGPSLocation(showSnackbar: false);
+    _fetchPopularProducts();
+  }
+
+  Future<void> _fetchPopularProducts() async {
+    try {
+      final products = await ApiService().getProduce();
+      setState(() {
+        _popularProducts = List<Map<String, dynamic>>.from(products.map((p) => {
+          'id': p['id']?.toString() ?? '1',
+          'name': p['product_name'] ?? 'Produce',
+          'price': '₹${p['price_per_kg']}',
+          'unit': '/ 1 kg',
+          'farmer': p['farmer_name'] ?? 'Farmer',
+          'image': _getImageForCategory(p['category']?.toString()),
+        })).take(6).toList(); // Show top 6
+        _isLoadingProducts = false;
+      });
+    } catch (e) {
+      setState(() {
+        _isLoadingProducts = false;
+      });
+    }
+  }
+
+  String _getImageForCategory(String? cat) {
+    if (cat == null) return 'assets/images/products/tomato.jpg';
+    final lower = cat.toLowerCase();
+    if (lower.contains('veg')) return 'assets/images/products/tomato.jpg';
+    if (lower.contains('fruit')) return 'assets/images/products/papaya.jpg';
+    if (lower.contains('grain')) return 'assets/images/products/wheat.jpg';
+    if (lower.contains('milk') || lower.contains('dairy')) return 'assets/images/products/milk.jpg';
+    if (lower.contains('oil')) return 'assets/images/products/oil.jpg';
+    if (lower.contains('pulse') || lower.contains('dal')) return 'assets/images/products/moong_dal.jpg';
+    return 'assets/images/products/tomato.jpg';
   }
 
   Future<void> _detectGPSLocation({bool showSnackbar = true}) async {
@@ -1022,56 +1060,18 @@ class _HomeScreenState extends State<HomeScreen> {
 
   // 6. Most Popular / Best Sellers Section (With Real Images)
   Widget _buildPopularProductsSection() {
-    final products = [
-      {
-        'id': 'tomato',
-        'name': 'Farm Fresh Tomato',
-        'price': '₹24',
-        'unit': '/ 1 kg',
-        'farmer': 'Suresh Patil Farm',
-        'image': 'assets/images/products/tomato.jpg',
-      },
-      {
-        'id': 'fruits',
-        'name': 'Farm Papaya & Fruits',
-        'price': '₹45',
-        'unit': '/ 1 kg',
-        'farmer': 'Nashik Orchards',
-        'image': 'assets/images/products/papaya.jpg',
-      },
-      {
-        'id': 'spinach',
-        'name': 'Organic Green Spinach',
-        'price': '₹18',
-        'unit': '/ bunch',
-        'farmer': 'GreenRoots FPO',
-        'image': 'assets/images/products/spinach.jpg',
-      },
-      {
-        'id': 'milk',
-        'name': 'Pure Desi Cow Milk (A2)',
-        'price': '₹32',
-        'unit': '/ 500ml',
-        'farmer': 'Gir Dairy Farm',
-        'image': 'assets/images/products/milk.jpg',
-      },
-      {
-        'id': 'oil',
-        'name': 'Cold-Pressed Mustard Oil',
-        'price': '₹140',
-        'unit': '/ 500ml',
-        'farmer': 'Tel Ghani FPO',
-        'image': 'assets/images/products/oil.jpg',
-      },
-      {
-        'id': 'dal',
-        'name': 'Unpolished Moong Dal',
-        'price': '₹85',
-        'unit': '/ 1 kg',
-        'farmer': 'Vidarbha Organic',
-        'image': 'assets/images/products/moong_dal.jpg',
-      },
-    ];
+    if (_isLoadingProducts) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+        child: Center(child: CircularProgressIndicator(color: AppColors.primary)),
+      );
+    }
+    
+    if (_popularProducts.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    
+    final products = _popularProducts;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,

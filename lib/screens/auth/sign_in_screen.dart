@@ -28,12 +28,15 @@ class _SignInScreenState extends State<SignInScreen> {
 
   void _handleSignIn() async {
     if (_formKey.currentState?.validate() ?? false) {
-      await AuthManager.instance.login(
-        phone: _phoneController.text.trim(),
-        name: 'Saurabh Kulkarni',
-        email: 'saurabh@kisansathi.in',
-        address: '101, Green Vihar Society, Viman Nagar, Pune - 411014',
-      );
+      try {
+        await AuthManager.instance.login(phone: _phoneController.text.trim());
+      } catch (error) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Sign in failed: $error'), backgroundColor: AppColors.error),
+        );
+        return;
+      }
 
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(

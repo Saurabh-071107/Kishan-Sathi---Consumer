@@ -41,12 +41,20 @@ class _SignUpScreenState extends State<SignUpScreen> {
         return;
       }
 
-      await AuthManager.instance.login(
-        name: _nameController.text.trim(),
-        phone: _phoneController.text.trim(),
-        email: _emailController.text.trim(),
-        address: '${_pincodeController.text.trim()} - Delivery Address',
-      );
+      try {
+        await AuthManager.instance.login(
+          name: _nameController.text.trim(),
+          phone: _phoneController.text.trim(),
+          email: _emailController.text.trim(),
+          address: '${_pincodeController.text.trim()} - Delivery Address',
+        );
+      } catch (error) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Registration failed: $error'), backgroundColor: AppColors.error),
+        );
+        return;
+      }
 
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(

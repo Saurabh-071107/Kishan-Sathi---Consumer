@@ -6,6 +6,7 @@ import '../address/select_address_screen.dart';
 import '../address/select_delivery_slot_screen.dart';
 import '../navigation/main_navigation_screen.dart';
 import '../orders/delivery_tracking_screen.dart';
+import '../../core/services/api_service.dart';
 
 class PaymentMethodModel {
   final String id;
@@ -85,9 +86,46 @@ class _PaymentScreenState extends State<PaymentScreen> {
     ),
   ];
 
-  void _processPayment() {
+  bool _isProcessing = false;
+
+  Future<void> _processPayment() async {
+    if (_isProcessing) return;
+    
+    setState(() {
+      _isProcessing = true;
+    });
+
     final selected = _paymentMethods[_selectedPaymentIndex];
 
+    try {
+      final items = CartManager.instance.items;
+      for (final item in items) {
+        await ApiService().placeOrder({
+          'produce_id': item.id,
+          'quantity_kg': item.quantity,
+          'notes': 'Delivery slot: ${widget.slot?.displaySummary ?? "ASAP"}',
+        });
+      }
+      
+      if (!mounted) return;
+      
+      setState(() {
+        _isProcessing = false;
+      });
+
+      _showSuccessDialog(selected.title);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isProcessing = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to place order: $e')),
+      );
+    }
+  }
+
+  void _showSuccessDialog(String paymentMethodTitle) {
     showDialog(
       context: context,
       barrierDismissible: false,
@@ -119,7 +157,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
             ),
             const SizedBox(height: 6),
             Text(
-              'Paid ₹${widget.totalAmount.toStringAsFixed(0)} via ${selected.title}',
+              'Paid ₹${widget.totalAmount.toStringAsFixed(0)} via $paymentMethodTitle',
               style: GoogleFonts.poppins(
                 fontSize: 13,
                 fontWeight: FontWeight.w700,
@@ -466,14 +504,16 @@ class _PaymentScreenState extends State<PaymentScreen> {
                           borderRadius: BorderRadius.circular(12),
                         ),
                       ),
-                      child: Text(
-                        'Make Payment',
-                        style: GoogleFonts.poppins(
-                          fontSize: 15.5,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white,
-                        ),
-                      ),
+                      child: _isProcessing 
+                        ? const CircularProgressIndicator(color: Colors.white)
+                        : Text(
+                            'Make Payment',
+                            style: GoogleFonts.poppins(
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
+                          ),
                     ),
                   ),
                 ],

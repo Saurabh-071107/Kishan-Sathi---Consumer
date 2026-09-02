@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../core/constants/app_colors.dart';
+import '../../core/services/api_service.dart';
 import 'category_product_list_screen.dart';
 
 class CategoryItem {
@@ -38,86 +39,49 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
   final TextEditingController _searchController = TextEditingController();
   bool _isSearchOpen = false;
   String _searchQuery = '';
+  
+  bool _isLoading = true;
+  List<CategoryItem> _allCategories = [];
 
-  final List<CategoryItem> _allCategories = const [
-    CategoryItem(
-      id: 'vegetables',
-      title: 'Vegetables',
-      subtitle: 'Fresh farm harvest',
-      imagePath: 'assets/images/categories/vegetables.png',
-      itemCount: '45+ Items',
-    ),
-    CategoryItem(
-      id: 'fruits',
-      title: 'Fruits',
-      subtitle: 'Seasonal & orchard fresh',
-      imagePath: 'assets/images/categories/fruits.png',
-      itemCount: '30+ Items',
-    ),
-    CategoryItem(
-      id: 'grains',
-      title: 'Food Grains',
-      subtitle: 'Wheat, Rice & Atta',
-      imagePath: 'assets/images/categories/grains.png',
-      itemCount: '18+ Items',
-    ),
-    CategoryItem(
-      id: 'pulses',
-      title: 'Pulses & Lentils',
-      subtitle: 'Unpolished Dals',
-      imagePath: 'assets/images/categories/pulses.png',
-      itemCount: '25+ Items',
-    ),
-    CategoryItem(
-      id: 'spices',
-      title: 'Spices & Herbs',
-      subtitle: 'Pure farm spices',
-      imagePath: 'assets/images/categories/spices.png',
-      itemCount: '35+ Items',
-    ),
-    CategoryItem(
-      id: 'oils',
-      title: 'Cold-Pressed Oils',
-      subtitle: 'Wood pressed Ghani oils',
-      imagePath: 'assets/images/categories/oils.png',
-      itemCount: '12+ Items',
-    ),
-    CategoryItem(
-      id: 'millets',
-      title: 'Millets (Shree Anna)',
-      subtitle: 'Ragi, Jowar & Bajra',
-      imagePath: 'assets/images/categories/millets.png',
-      itemCount: '15+ Items',
-    ),
-    CategoryItem(
-      id: 'dry_fruits',
-      title: 'Dry Fruits & Nuts',
-      subtitle: 'Almonds, Cashews & Walnuts',
-      imagePath: 'assets/images/categories/dry_fruits.png',
-      itemCount: '20+ Items',
-    ),
-    CategoryItem(
-      id: 'organic',
-      title: 'Organic Greens',
-      subtitle: 'Chemical-free fresh greens',
-      imagePath: 'assets/images/categories/organic.png',
-      itemCount: '15+ Items',
-    ),
-    CategoryItem(
-      id: 'flowers',
-      title: 'Flowers & Plants',
-      subtitle: 'Blooms & Nursery Plants',
-      imagePath: 'assets/images/categories/flowers.png',
-      itemCount: '25+ Items',
-    ),
-    CategoryItem(
-      id: 'dairy',
-      title: 'Dairy & Milk',
-      subtitle: 'Desi Cow A2 Milk & Ghee',
-      imagePath: 'assets/images/categories/dairy.png',
-      itemCount: '10+ Items',
-    ),
-  ];
+  @override
+  void initState() {
+    super.initState();
+    _fetchCategories();
+  }
+  
+  Future<void> _fetchCategories() async {
+    try {
+      final data = await ApiService().getCategories();
+      setState(() {
+        _allCategories = data.map((c) => CategoryItem(
+          id: c['category']?.toString().toLowerCase() ?? '',
+          title: c['category']?.toString() ?? 'Category',
+          subtitle: 'Starts at ₹${c['min_price'] ?? 0}',
+          imagePath: _getImageForCategory(c['category']?.toString()),
+          itemCount: '${c['item_count']} Items',
+        )).toList();
+        _isLoading = false;
+      });
+    } catch (e) {
+      setState(() {
+        _isLoading = false;
+      });
+    }
+  }
+  
+  String? _getImageForCategory(String? cat) {
+    if (cat == null) return 'assets/images/categories/vegetables.png';
+    final lower = cat.toLowerCase();
+    if (lower.contains('veg')) return 'assets/images/categories/vegetables.png';
+    if (lower.contains('fruit')) return 'assets/images/categories/fruits.png';
+    if (lower.contains('grain')) return 'assets/images/categories/grains.png';
+    if (lower.contains('pulse')) return 'assets/images/categories/pulses.png';
+    if (lower.contains('spice')) return 'assets/images/categories/spices.png';
+    if (lower.contains('oil')) return 'assets/images/categories/oils.png';
+    if (lower.contains('millet')) return 'assets/images/categories/millets.png';
+    if (lower.contains('dairy')) return 'assets/images/categories/dairy.png';
+    return 'assets/images/categories/vegetables.png';
+  }
 
   @override
   void dispose() {
@@ -260,24 +224,33 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
               ),
 
               // Categories Grid
-              SliverPadding(
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                sliver: SliverGrid(
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: crossAxisCount,
-                    childAspectRatio: childAspectRatio,
-                    crossAxisSpacing: 10,
-                    mainAxisSpacing: 12,
-                  ),
-                  delegate: SliverChildBuilderDelegate(
-                    (context, index) {
-                      final cat = filteredCategories[index];
-                      return _buildCategoryCard(cat);
-                    },
-                    childCount: filteredCategories.length,
+              if (_isLoading)
+                const SliverFillRemaining(
+                  child: Center(child: CircularProgressIndicator(color: AppColors.primary)),
+                )
+              else if (filteredCategories.isEmpty)
+                const SliverFillRemaining(
+                  child: Center(child: Text("No categories found.")),
+                )
+              else
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  sliver: SliverGrid(
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: crossAxisCount,
+                      childAspectRatio: childAspectRatio,
+                      crossAxisSpacing: 10,
+                      mainAxisSpacing: 12,
+                    ),
+                    delegate: SliverChildBuilderDelegate(
+                      (context, index) {
+                        final cat = filteredCategories[index];
+                        return _buildCategoryCard(cat);
+                      },
+                      childCount: filteredCategories.length,
+                    ),
                   ),
                 ),
-              ),
 
               // Farmer Banner at bottom
               SliverToBoxAdapter(

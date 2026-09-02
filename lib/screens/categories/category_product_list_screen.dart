@@ -4,6 +4,7 @@ import '../../core/constants/app_colors.dart';
 import '../../core/state/cart_manager.dart';
 import '../products/product_detail_screen.dart';
 import '../navigation/main_navigation_screen.dart';
+import '../../core/services/api_service.dart';
 
 class ProductItem {
   final String id;
@@ -48,13 +49,40 @@ class _CategoryProductListScreenState extends State<CategoryProductListScreen> {
   final TextEditingController _searchController = TextEditingController();
   final CartManager _cartManager = CartManager.instance;
 
-  late final Map<String, List<ProductItem>> _categoryProducts;
   late final Map<String, List<String>> _categorySubCategories;
+  late Map<String, List<ProductItem>> _categoryProducts;
+  bool _isLoading = true;
 
   @override
   void initState() {
     super.initState();
     _initCatalogData();
+    _fetchProducts();
+  }
+
+  Future<void> _fetchProducts() async {
+    try {
+      final products = await ApiService().getProduce(category: widget.categoryTitle);
+      setState(() {
+        _categoryProducts = {
+          widget.categoryId: products.map((p) => ProductItem(
+            id: p['id']?.toString() ?? '1',
+            name: p['product_name'] ?? 'Produce',
+            subCategory: 'Fresh',
+            price: (p['price_per_kg'] as num?)?.toDouble() ?? 0.0,
+            unit: 'kg',
+            harvestSource: p['farmer_name'] ?? 'Fresh from Farm',
+            imagePath: 'assets/images/products/${widget.categoryId == 'vegetables' ? 'tomato' : widget.categoryId == 'fruits' ? 'papaya' : 'wheat'}.jpg', // Fallback
+          )).toList()
+        };
+        _isLoading = false;
+      });
+    } catch (e) {
+      setState(() {
+        _categoryProducts = {widget.categoryId: []};
+        _isLoading = false;
+      });
+    }
   }
 
   @override
@@ -79,424 +107,7 @@ class _CategoryProductListScreenState extends State<CategoryProductListScreen> {
     };
 
     _categoryProducts = {
-      'vegetables': const [
-        ProductItem(
-          id: 'v_tomato',
-          name: 'Tomato (Desi)',
-          subCategory: 'Fruiting',
-          price: 24.0,
-          unit: 'kg',
-          harvestSource: 'Fresh from Farm',
-          imagePath: 'assets/images/products/tomato.jpg',
-        ),
-        ProductItem(
-          id: 'v_potato',
-          name: 'Potato (Desi)',
-          subCategory: 'Root Veggies',
-          price: 18.0,
-          unit: 'kg',
-          harvestSource: 'Fresh from Farm',
-          imagePath: 'assets/images/products/potato.jpg',
-        ),
-        ProductItem(
-          id: 'v_onion',
-          name: 'Onion (Desi)',
-          subCategory: 'Root Veggies',
-          price: 20.0,
-          unit: 'kg',
-          harvestSource: 'Fresh from Farm',
-          imagePath: 'assets/images/products/onion.jpg',
-        ),
-        ProductItem(
-          id: 'v_bhindi',
-          name: 'Lady Finger / Okra (Bhindi)',
-          subCategory: 'Fruiting',
-          price: 30.0,
-          unit: 'kg',
-          harvestSource: 'Fresh from Farm',
-          imagePath: 'assets/images/products/okra.jpg',
-        ),
-        ProductItem(
-          id: 'v_cucumber',
-          name: 'Cucumber (Kheera)',
-          subCategory: 'Gourd & Squash',
-          price: 22.0,
-          unit: 'kg',
-          harvestSource: 'Fresh from Farm',
-          imagePath: 'assets/images/products/cucumber.jpg',
-        ),
-        ProductItem(
-          id: 'v_spinach',
-          name: 'Fresh Spinach (Palak)',
-          subCategory: 'Leafy Greens',
-          price: 15.0,
-          unit: 'bunch',
-          harvestSource: 'Fresh from Farm',
-          imagePath: 'assets/images/products/spinach.jpg',
-        ),
-        ProductItem(
-          id: 'v_cauliflower',
-          name: 'Cauliflower (Phool Gobhi)',
-          subCategory: 'Fruiting',
-          price: 28.0,
-          unit: 'piece',
-          harvestSource: 'Fresh from Farm',
-          imagePath: 'assets/images/products/cauliflower.jpg',
-        ),
-        ProductItem(
-          id: 'v_coriander',
-          name: 'Fresh Coriander (Dhaniya)',
-          subCategory: 'Herbs',
-          price: 10.0,
-          unit: 'bunch',
-          harvestSource: 'Fresh from Farm',
-          imagePath: 'assets/images/products/coriander.jpg',
-        ),
-      ],
-      'fruits': const [
-        ProductItem(
-          id: 'f_papaya',
-          name: 'Fresh Farm Papaya',
-          subCategory: 'Tropical',
-          price: 35.0,
-          unit: 'kg',
-          harvestSource: 'Fresh from Farm',
-          imagePath: 'assets/images/products/papaya.jpg',
-        ),
-        ProductItem(
-          id: 'f_banana',
-          name: 'Robusta Banana (Kela)',
-          subCategory: 'Tropical',
-          price: 40.0,
-          unit: 'dozen',
-          harvestSource: 'Fresh from Farm',
-          imagePath: 'assets/images/products/banana.jpg',
-        ),
-        ProductItem(
-          id: 'f_apple',
-          name: 'Shimla Royal Apple',
-          subCategory: 'Seasonal',
-          price: 110.0,
-          unit: 'kg',
-          harvestSource: 'Direct Orchard',
-          imagePath: 'assets/images/products/apple.jpg',
-        ),
-        ProductItem(
-          id: 'f_orange',
-          name: 'Nagpur Orange (Santra)',
-          subCategory: 'Citrus',
-          price: 60.0,
-          unit: 'kg',
-          harvestSource: 'Fresh from Farm',
-          imagePath: 'assets/images/products/orange.jpg',
-        ),
-        ProductItem(
-          id: 'f_pomegranate',
-          name: 'Bhagwa Pomegranate (Anaar)',
-          subCategory: 'Seasonal',
-          price: 95.0,
-          unit: 'kg',
-          harvestSource: 'Fresh from Farm',
-          imagePath: 'assets/images/products/pomegranate.jpg',
-        ),
-      ],
-      'grains': const [
-        ProductItem(
-          id: 'g_wheat',
-          name: 'Sharbati Wheat Grain',
-          subCategory: 'Wheat & Atta',
-          price: 42.0,
-          unit: 'kg',
-          harvestSource: 'MP Farm Harvest',
-          imagePath: 'assets/images/products/wheat.jpg',
-        ),
-        ProductItem(
-          id: 'g_atta',
-          name: 'Stone Ground Whole Wheat Atta',
-          subCategory: 'Wheat & Atta',
-          price: 45.0,
-          unit: 'kg',
-          harvestSource: 'Freshly Milled',
-          imagePath: 'assets/images/products/wheat.jpg',
-        ),
-        ProductItem(
-          id: 'g_rice',
-          name: 'Wada Kolam Rice',
-          subCategory: 'Rice',
-          price: 58.0,
-          unit: 'kg',
-          harvestSource: 'Direct Farm Harvest',
-          imagePath: 'assets/images/products/rice.jpg',
-        ),
-        ProductItem(
-          id: 'g_basmati',
-          name: 'Traditional Basmati Rice',
-          subCategory: 'Basmati',
-          price: 95.0,
-          unit: 'kg',
-          harvestSource: 'Punjab Agro Hub',
-          imagePath: 'assets/images/products/rice.jpg',
-        ),
-      ],
-      'pulses': const [
-        ProductItem(
-          id: 'p_moong',
-          name: 'Unpolished Yellow Moong Dal',
-          subCategory: 'Moong Dal',
-          price: 85.0,
-          unit: 'kg',
-          harvestSource: 'Vidarbha Organic',
-          imagePath: 'assets/images/products/moong_dal.jpg',
-        ),
-        ProductItem(
-          id: 'p_toor',
-          name: 'Desi Toor Dal (Arhar)',
-          subCategory: 'Toor Dal',
-          price: 125.0,
-          unit: 'kg',
-          harvestSource: 'Latur Farm Harvest',
-          imagePath: 'assets/images/products/toor_dal.jpg',
-        ),
-        ProductItem(
-          id: 'p_chana',
-          name: 'Desi Brown Chana',
-          subCategory: 'Chana Dal',
-          price: 68.0,
-          unit: 'kg',
-          harvestSource: 'Fresh from Farm',
-          imagePath: 'assets/images/products/chana.jpg',
-        ),
-        ProductItem(
-          id: 'p_urad',
-          name: 'Whole Black Urad Dal',
-          subCategory: 'Urad Dal',
-          price: 92.0,
-          unit: 'kg',
-          harvestSource: 'Unpolished Natural',
-          imagePath: 'assets/images/products/chana.jpg',
-        ),
-      ],
-      'spices': const [
-        ProductItem(
-          id: 's_turmeric',
-          name: 'Salem Pure Turmeric Powder',
-          subCategory: 'Turmeric & Chilli',
-          price: 55.0,
-          unit: '250g',
-          harvestSource: 'High Curcumin (5%)',
-          imagePath: 'assets/images/products/turmeric.jpg',
-        ),
-        ProductItem(
-          id: 's_chilli',
-          name: 'Guntur Red Chilli Powder',
-          subCategory: 'Turmeric & Chilli',
-          price: 60.0,
-          unit: '250g',
-          harvestSource: 'Direct from Andhra Farms',
-          imagePath: 'assets/images/products/chilli.jpg',
-        ),
-        ProductItem(
-          id: 's_cumin',
-          name: 'Unpolished Cumin Seeds (Jeera)',
-          subCategory: 'Whole Spices',
-          price: 85.0,
-          unit: '200g',
-          harvestSource: 'Gujarat Origin',
-          imagePath: 'assets/images/products/cumin.jpg',
-        ),
-        ProductItem(
-          id: 's_coriander_p',
-          name: 'Aromatic Coriander Powder',
-          subCategory: 'Ground Powders',
-          price: 45.0,
-          unit: '250g',
-          harvestSource: 'Freshly Ground',
-          imagePath: 'assets/images/products/coriander.jpg',
-        ),
-      ],
-      'oils': const [
-        ProductItem(
-          id: 'o_mustard',
-          name: 'Cold-Pressed Yellow Mustard Oil',
-          subCategory: 'Mustard Oil',
-          price: 140.0,
-          unit: '500ml',
-          harvestSource: 'Traditional Wooden Ghani',
-          imagePath: 'assets/images/products/oil.jpg',
-        ),
-        ProductItem(
-          id: 'o_groundnut',
-          name: 'Cold-Pressed Groundnut Oil',
-          subCategory: 'Groundnut Oil',
-          price: 165.0,
-          unit: '500ml',
-          harvestSource: 'Wood Pressed Pure',
-          imagePath: 'assets/images/products/oil.jpg',
-        ),
-        ProductItem(
-          id: 'o_sesame',
-          name: 'Pure Sesame / Til Oil (Ghani)',
-          subCategory: 'Sesame Oil',
-          price: 180.0,
-          unit: '500ml',
-          harvestSource: 'Cold Pressed Farm Seed',
-          imagePath: 'assets/images/products/oil.jpg',
-        ),
-        ProductItem(
-          id: 'o_coconut',
-          name: 'Virgin Cold-Pressed Coconut Oil',
-          subCategory: 'Coconut Oil',
-          price: 195.0,
-          unit: '500ml',
-          harvestSource: 'Kerala Farm Harvest',
-          imagePath: 'assets/images/products/oil.jpg',
-        ),
-      ],
-      'millets': const [
-        ProductItem(
-          id: 'm_ragi',
-          name: 'Organic Finger Millet (Ragi / Nachni)',
-          subCategory: 'Ragi (Finger)',
-          price: 52.0,
-          unit: 'kg',
-          harvestSource: 'Superfood Shree Anna',
-          imagePath: 'assets/images/products/millets.jpg',
-        ),
-        ProductItem(
-          id: 'm_jowar',
-          name: 'Maldandi Jowar Grain (Sorghum)',
-          subCategory: 'Jowar (Sorghum)',
-          price: 48.0,
-          unit: 'kg',
-          harvestSource: 'Solapur Farm Harvest',
-          imagePath: 'assets/images/products/millets.jpg',
-        ),
-        ProductItem(
-          id: 'm_bajra',
-          name: 'Desi Pearl Millet (Bajra)',
-          subCategory: 'Bajra (Pearl)',
-          price: 38.0,
-          unit: 'kg',
-          harvestSource: 'Rajasthan Harvest',
-          imagePath: 'assets/images/products/millets.jpg',
-        ),
-      ],
-      'dry_fruits': const [
-        ProductItem(
-          id: 'df_almond',
-          name: 'California Almonds (Badam Giri)',
-          subCategory: 'Almonds (Badam)',
-          price: 190.0,
-          unit: '250g',
-          harvestSource: 'Premium Grade A',
-          imagePath: 'assets/images/products/almonds.jpg',
-        ),
-        ProductItem(
-          id: 'df_cashew',
-          name: 'W240 Whole Cashews (Kaju)',
-          subCategory: 'Cashews (Kaju)',
-          price: 210.0,
-          unit: '250g',
-          harvestSource: 'Konkan Origin',
-          imagePath: 'assets/images/products/cashews.jpg',
-        ),
-        ProductItem(
-          id: 'df_walnut',
-          name: 'Kashmiri Walnut Kernels (Akhrot)',
-          subCategory: 'Walnuts',
-          price: 240.0,
-          unit: '250g',
-          harvestSource: 'Kashmir Valley Harvest',
-          imagePath: 'assets/images/products/walnuts.jpg',
-        ),
-      ],
-      'organic': const [
-        ProductItem(
-          id: 'org_methi',
-          name: 'Organic Fresh Fenugreek (Methi)',
-          subCategory: 'Organic Greens',
-          price: 16.0,
-          unit: 'bunch',
-          harvestSource: 'NPOP Certified Organic',
-          imagePath: 'assets/images/products/fenugreek.jpg',
-        ),
-        ProductItem(
-          id: 'org_spinach',
-          name: 'Organic Spinach (Palak)',
-          subCategory: 'Organic Greens',
-          price: 18.0,
-          unit: 'bunch',
-          harvestSource: 'Zero Pesticide Farm',
-          imagePath: 'assets/images/products/spinach.jpg',
-        ),
-        ProductItem(
-          id: 'org_mint',
-          name: 'Fresh Organic Mint (Pudina)',
-          subCategory: 'Herbs',
-          price: 12.0,
-          unit: 'bunch',
-          harvestSource: 'Direct Farm Harvest',
-          imagePath: 'assets/images/products/mint.jpg',
-        ),
-      ],
-      'flowers': const [
-        ProductItem(
-          id: 'fl_marigold',
-          name: 'Orange Marigold Blooms (Genda)',
-          subCategory: 'Puja Flowers',
-          price: 30.0,
-          unit: '250g',
-          harvestSource: 'Freshly Plucked Today',
-          imagePath: 'assets/images/products/flowers.jpg',
-        ),
-        ProductItem(
-          id: 'fl_rose',
-          name: 'Desi Fragrant Red Roses',
-          subCategory: 'Fresh Blooms',
-          price: 40.0,
-          unit: 'pack of 10',
-          harvestSource: 'Polyhouse Farm',
-          imagePath: 'assets/images/products/flowers.jpg',
-        ),
-        ProductItem(
-          id: 'fl_tulsi',
-          name: 'Holy Basil (Krishna Tulsi Plant)',
-          subCategory: 'Nursery Plants',
-          price: 45.0,
-          unit: 'potted plant',
-          harvestSource: 'Nursery Certified',
-          imagePath: 'assets/images/products/flowers.jpg',
-        ),
-      ],
-      'dairy': const [
-        ProductItem(
-          id: 'd_milk',
-          name: 'Pure Desi Gir Cow Milk (A2)',
-          subCategory: 'Desi Cow Milk (A2)',
-          price: 32.0,
-          unit: '500ml',
-          harvestSource: 'Gir Gaushala Farm',
-          imagePath: 'assets/images/products/milk.jpg',
-        ),
-        ProductItem(
-          id: 'd_ghee',
-          name: 'Bilona Desi Cow Ghee (A2)',
-          subCategory: 'Pure Ghee',
-          price: 390.0,
-          unit: '250ml',
-          harvestSource: 'Traditional Vedic Bilona',
-          imagePath: 'assets/images/products/ghee.jpg',
-        ),
-        ProductItem(
-          id: 'd_paneer',
-          name: 'Fresh Malai Paneer',
-          subCategory: 'Fresh Paneer',
-          price: 75.0,
-          unit: '200g',
-          harvestSource: 'Made from Pure Milk',
-          imagePath: 'assets/images/products/paneer.jpg',
-        ),
-      ],
+      widget.categoryId: [],
     };
   }
 
@@ -766,7 +377,9 @@ class _CategoryProductListScreenState extends State<CategoryProductListScreen> {
 
               // Product Listing
               Expanded(
-                child: filteredItems.isEmpty
+                child: _isLoading 
+                    ? const Center(child: CircularProgressIndicator(color: AppColors.primary))
+                    : filteredItems.isEmpty
                     ? Center(
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
