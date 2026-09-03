@@ -1,24 +1,28 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../core/constants/app_colors.dart';
+import '../../core/services/api_service.dart';
+import '../../core/state/auth_manager.dart';
 import '../navigation/main_navigation_screen.dart';
 
 class DeliveryTrackingScreen extends StatefulWidget {
-  final String orderId;
-  final String orderDate;
-  final String expectedSlot;
-  final int totalItems;
-  final double totalAmount;
-  final String deliveryAddress;
+  final String? orderId;
+  final String? orderDate;
+  final String? expectedSlot;
+  final int? totalItems;
+  final double? totalAmount;
+  final String? deliveryAddress;
+  final List<dynamic>? items;
 
   const DeliveryTrackingScreen({
     super.key,
-    this.orderId = '#ORD20240518001',
-    this.orderDate = '18 May 2024, 10:30 AM',
-    this.expectedSlot = '19 May 2024, Morning 9 AM - 11 AM',
-    this.totalItems = 3,
-    this.totalAmount = 100.0,
-    this.deliveryAddress = '101, Green Vihar Society, Viman Nagar, Pune - 411014',
+    this.orderId,
+    this.orderDate,
+    this.expectedSlot,
+    this.totalItems,
+    this.totalAmount,
+    this.deliveryAddress,
+    this.items,
   });
 
   @override
@@ -26,7 +30,106 @@ class DeliveryTrackingScreen extends StatefulWidget {
 }
 
 class _DeliveryTrackingScreenState extends State<DeliveryTrackingScreen> {
-  final int _currentStep = 1; // 1: Confirmed, 2: Processing, 3: Out for Delivery, 4: Delivered
+  bool _isLoading = false;
+  Map<String, dynamic>? _loadedOrder;
+
+  late String _orderId;
+  late String _orderDate;
+  late String _expectedSlot;
+  late int _totalItems;
+  late double _totalAmount;
+  late String _deliveryAddress;
+  late List<dynamic> _items;
+  late String _orderStatus;
+  late String _darkstoreName;
+
+  @override
+  void initState() {
+    super.initState();
+    _initOrderState();
+  }
+
+  void _initOrderState() {
+    if (widget.orderId != null &&
+        widget.orderId!.isNotEmpty &&
+        widget.orderId != '#CORD-LIVE') {
+      _orderId = widget.orderId!;
+      _orderDate = widget.orderDate ?? 'Today';
+      _expectedSlot = widget.expectedSlot ?? 'Express Delivery (5-10 Mins)';
+      _totalAmount = widget.totalAmount ?? 0.0;
+      _items = widget.items ?? [];
+      _totalItems = widget.totalItems ?? (_items.isNotEmpty ? _items.length : 1);
+      _deliveryAddress = widget.deliveryAddress ?? AuthManager.instance.userAddress;
+      _orderStatus = 'pending';
+      _darkstoreName = AuthManager.instance.darkstoreName;
+    } else {
+      _orderId = '';
+      _orderDate = 'Today';
+      _expectedSlot = 'Express Delivery (5-10 Mins)';
+      _totalItems = 0;
+      _totalAmount = 0.0;
+      _deliveryAddress = AuthManager.instance.userAddress;
+      _items = [];
+      _orderStatus = 'pending';
+      _darkstoreName = AuthManager.instance.darkstoreName;
+      _fetchLatestOrder();
+    }
+  }
+
+  Future<void> _fetchLatestOrder() async {
+    setState(() => _isLoading = true);
+    try {
+      final orders = await ApiService().get('/consumers/orders') as List<dynamic>?;
+      if (orders != null && orders.isNotEmpty) {
+        final latest = orders.first as Map<String, dynamic>;
+        final itemsList = (latest['items'] as List<dynamic>?) ?? [];
+
+        String formattedDate = 'Recent';
+        if (latest['created_at'] != null) {
+          final raw = latest['created_at'];
+          final ms = raw is int && raw < 1e11 ? raw * 1000 : (int.tryParse(raw.toString()) ?? 0);
+          if (ms > 0) {
+            final dt = DateTime.fromMillisecondsSinceEpoch(ms);
+            formattedDate = '${dt.day} ${_getMonthName(dt.month)} ${dt.year}';
+          }
+        }
+
+        if (mounted) {
+          setState(() {
+            _loadedOrder = latest;
+            _orderId = latest['id']?.toString() ?? 'CORD-001';
+            _orderDate = formattedDate;
+            _orderStatus = (latest['status']?.toString() ?? 'pending').toLowerCase();
+            _totalAmount = (latest['total_amount'] as num?)?.toDouble() ?? 0.0;
+            _items = itemsList;
+            _totalItems = itemsList.isNotEmpty ? itemsList.length : 1;
+            _deliveryAddress = latest['notes']?.toString() ?? AuthManager.instance.userAddress;
+            _darkstoreName = latest['to_name']?.toString() ??
+                latest['darkstore_name']?.toString() ??
+                AuthManager.instance.darkstoreName;
+            _expectedSlot = 'Express Delivery (5-10 Mins)';
+            _isLoading = false;
+          });
+        }
+      } else {
+        if (mounted) {
+          setState(() {
+            _loadedOrder = null;
+            _isLoading = false;
+          });
+        }
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
+    }
+  }
+
+  String _getMonthName(int month) {
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return (month >= 1 && month <= 12) ? months[month - 1] : '';
+  }
 
   void _navigateToHome() {
     Navigator.pushAndRemoveUntil(
@@ -36,6 +139,22 @@ class _DeliveryTrackingScreenState extends State<DeliveryTrackingScreen> {
       ),
       (route) => false,
     );
+  }
+
+  int _calculateStepIndex() {
+    switch (_orderStatus) {
+      case 'in_progress':
+      case 'processing':
+        return 2;
+      case 'dispatched':
+        return 3;
+      case 'completed':
+      case 'delivered':
+        return 4;
+      case 'pending':
+      default:
+        return 1;
+    }
   }
 
   void _showOrderDetailsSheet() {
@@ -73,37 +192,55 @@ class _DeliveryTrackingScreenState extends State<DeliveryTrackingScreen> {
             ),
             const SizedBox(height: 4),
             Text(
-              '${widget.orderId} • ${widget.orderDate}',
+              '$_orderId • $_orderDate',
               style: GoogleFonts.poppins(fontSize: 12, color: AppColors.textMuted),
             ),
             const SizedBox(height: 14),
             const Divider(color: Color(0xFFEDE9DF), height: 1),
             const SizedBox(height: 12),
 
-            // Items list
-            _buildItemDetailRow('Tomato (Desi)', '1 kg', '₹24'),
-            const SizedBox(height: 8),
-            _buildItemDetailRow('Potato (Desi)', '2 kg', '₹56'),
-            const SizedBox(height: 8),
-            _buildItemDetailRow('Onion (Desi)', '1 kg', '₹20'),
+            if (_items.isNotEmpty)
+              ..._items.map((item) {
+                final name = item['name']?.toString() ?? 'Produce Item';
+                final qty = item['pack_size']?.toString() ?? '${item['qty'] ?? 1} ${item['unit'] ?? 'kg'}';
+                final price = '₹${item['price'] ?? item['unit_price'] ?? 0}';
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: _buildItemDetailRow(name, qty, price),
+                );
+              })
+            else
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: _buildItemDetailRow('Produce Order ($_totalItems Items)', '$_totalItems Items', '₹${_totalAmount.toStringAsFixed(0)}'),
+              ),
 
             const SizedBox(height: 14),
             const Divider(color: Color(0xFFEDE9DF), height: 1),
             const SizedBox(height: 12),
 
-            // Address & Payment
+            Text(
+              'Fulfillment Hub:',
+              style: GoogleFonts.poppins(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.textMuted),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              _darkstoreName,
+              style: GoogleFonts.poppins(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.primary),
+            ),
+            const SizedBox(height: 8),
             Text(
               'Delivery Address:',
               style: GoogleFonts.poppins(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.textMuted),
             ),
             const SizedBox(height: 2),
             Text(
-              widget.deliveryAddress,
+              _deliveryAddress,
               style: GoogleFonts.poppins(fontSize: 13, color: AppColors.textDark),
             ),
             const SizedBox(height: 10),
             Text(
-              'Payment Mode: Paid via UPI (₹${widget.totalAmount.toStringAsFixed(0)})',
+              'Payment Mode: Paid via UPI (₹${_totalAmount.toStringAsFixed(0)})',
               style: GoogleFonts.poppins(fontSize: 13, fontWeight: FontWeight.w600, color: const Color(0xFF136B3B)),
             ),
 
@@ -146,6 +283,104 @@ class _DeliveryTrackingScreenState extends State<DeliveryTrackingScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (_isLoading) {
+      return Scaffold(
+        backgroundColor: const Color(0xFFFAF8F5),
+        appBar: AppBar(
+          backgroundColor: const Color(0xFFFAF8F5),
+          elevation: 0,
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back_rounded, color: AppColors.textDark),
+            onPressed: () => Navigator.pop(context),
+          ),
+          title: Text(
+            'My Order',
+            style: GoogleFonts.poppins(fontWeight: FontWeight.w800, color: AppColors.textDark),
+          ),
+        ),
+        body: const Center(
+          child: CircularProgressIndicator(color: AppColors.primary),
+        ),
+      );
+    }
+
+    if (_orderId.isEmpty && _loadedOrder == null) {
+      return Scaffold(
+        backgroundColor: const Color(0xFFFAF8F5),
+        appBar: AppBar(
+          backgroundColor: const Color(0xFFFAF8F5),
+          elevation: 0,
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back_rounded, color: AppColors.textDark),
+            onPressed: () => Navigator.pop(context),
+          ),
+          title: Text(
+            'My Orders',
+            style: GoogleFonts.poppins(fontWeight: FontWeight.w800, color: AppColors.textDark),
+          ),
+        ),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(32),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Container(
+                  width: 90,
+                  height: 90,
+                  decoration: const BoxDecoration(
+                    color: Color(0xFFEAF5EE),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(Icons.shopping_basket_outlined, color: AppColors.primary, size: 48),
+                ),
+                const SizedBox(height: 20),
+                Text(
+                  'No Orders Placed Yet',
+                  style: GoogleFonts.poppins(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.textDark,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'You haven\'t placed any orders yet. Explore our farm fresh produce catalog for express 5-10 minute delivery!',
+                  textAlign: TextAlign.center,
+                  style: GoogleFonts.poppins(
+                    fontSize: 13,
+                    color: AppColors.textMedium,
+                    height: 1.4,
+                  ),
+                ),
+                const SizedBox(height: 24),
+                SizedBox(
+                  width: 220,
+                  height: 48,
+                  child: ElevatedButton.icon(
+                    onPressed: _navigateToHome,
+                    icon: const Icon(Icons.eco_rounded, size: 18),
+                    label: Text(
+                      'Browse Produce',
+                      style: GoogleFonts.poppins(fontWeight: FontWeight.w700, fontSize: 14),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.primary,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      elevation: 0,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    final currentStep = _calculateStepIndex();
+
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, result) {
@@ -153,7 +388,7 @@ class _DeliveryTrackingScreenState extends State<DeliveryTrackingScreen> {
         _navigateToHome();
       },
       child: Scaffold(
-        backgroundColor: const Color(0xFFFAF8F5), // Light warm natural theme
+        backgroundColor: const Color(0xFFFAF8F5),
         appBar: AppBar(
           backgroundColor: const Color(0xFFFAF8F5),
           elevation: 0,
@@ -178,7 +413,6 @@ class _DeliveryTrackingScreenState extends State<DeliveryTrackingScreen> {
                 physics: const BouncingScrollPhysics(),
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                 children: [
-                  // Order Card (Faithfully matching the attached mockup)
                   Container(
                     decoration: BoxDecoration(
                       color: Colors.white,
@@ -196,9 +430,8 @@ class _DeliveryTrackingScreenState extends State<DeliveryTrackingScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // 1. Order ID & Date Header
                         Text(
-                          'Order ${widget.orderId}',
+                          'Order $_orderId',
                           style: GoogleFonts.poppins(
                             fontSize: 16,
                             fontWeight: FontWeight.w800,
@@ -207,16 +440,13 @@ class _DeliveryTrackingScreenState extends State<DeliveryTrackingScreen> {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          'Placed on ${widget.orderDate}',
+                          'Placed on $_orderDate',
                           style: GoogleFonts.poppins(
                             fontSize: 12,
                             color: AppColors.textMuted,
                           ),
                         ),
-
                         const SizedBox(height: 14),
-
-                        // Order Confirmed Banner
                         Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -234,7 +464,9 @@ class _DeliveryTrackingScreenState extends State<DeliveryTrackingScreen> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    'Order Confirmed',
+                                    currentStep >= 3
+                                        ? 'Out for Delivery'
+                                        : (currentStep == 2 ? 'Packing at Hub' : 'Order Confirmed'),
                                     style: GoogleFonts.poppins(
                                       fontSize: 14.5,
                                       fontWeight: FontWeight.w800,
@@ -243,7 +475,7 @@ class _DeliveryTrackingScreenState extends State<DeliveryTrackingScreen> {
                                   ),
                                   const SizedBox(height: 2),
                                   Text(
-                                    'We are packing your fresh farm harvest',
+                                    'Connected to $_darkstoreName',
                                     style: GoogleFonts.poppins(
                                       fontSize: 12,
                                       color: AppColors.textMedium,
@@ -254,15 +486,9 @@ class _DeliveryTrackingScreenState extends State<DeliveryTrackingScreen> {
                             ),
                           ],
                         ),
-
                         const SizedBox(height: 18),
-
-                        // 2. Linear Stepper with Icons
-                        _buildStepper(),
-
+                        _buildStepper(currentStep),
                         const SizedBox(height: 22),
-
-                        // 3. Expected Delivery Date & Slot
                         Container(
                           padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
@@ -286,7 +512,7 @@ class _DeliveryTrackingScreenState extends State<DeliveryTrackingScreen> {
                                       ),
                                     ),
                                     Text(
-                                      widget.expectedSlot,
+                                      _expectedSlot,
                                       style: GoogleFonts.poppins(
                                         fontSize: 13.5,
                                         fontWeight: FontWeight.w700,
@@ -299,10 +525,7 @@ class _DeliveryTrackingScreenState extends State<DeliveryTrackingScreen> {
                             ],
                           ),
                         ),
-
                         const SizedBox(height: 14),
-
-                        // 4. Delivery Address
                         Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -310,7 +533,7 @@ class _DeliveryTrackingScreenState extends State<DeliveryTrackingScreen> {
                             const SizedBox(width: 10),
                             Expanded(
                               child: Text(
-                                widget.deliveryAddress,
+                                _deliveryAddress,
                                 style: GoogleFonts.poppins(
                                   fontSize: 12.5,
                                   color: AppColors.textDark,
@@ -320,12 +543,9 @@ class _DeliveryTrackingScreenState extends State<DeliveryTrackingScreen> {
                             ),
                           ],
                         ),
-
                         const SizedBox(height: 14),
                         const Divider(color: Color(0xFFEDE9DF), height: 1),
                         const SizedBox(height: 14),
-
-                        // 5. Total Paid Summary
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
@@ -338,7 +558,7 @@ class _DeliveryTrackingScreenState extends State<DeliveryTrackingScreen> {
                               ),
                             ),
                             Text(
-                              '${widget.totalItems} items',
+                              '$_totalItems items',
                               style: GoogleFonts.poppins(
                                 fontSize: 13.5,
                                 fontWeight: FontWeight.w600,
@@ -360,7 +580,7 @@ class _DeliveryTrackingScreenState extends State<DeliveryTrackingScreen> {
                               ),
                             ),
                             Text(
-                              '₹${widget.totalAmount.toStringAsFixed(0)}',
+                              '₹${_totalAmount.toStringAsFixed(0)}',
                               style: GoogleFonts.poppins(
                                 fontSize: 18,
                                 fontWeight: FontWeight.w800,
@@ -372,10 +592,7 @@ class _DeliveryTrackingScreenState extends State<DeliveryTrackingScreen> {
                       ],
                     ),
                   ),
-
                   const SizedBox(height: 16),
-
-                  // Delivery Rider Contact Card
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                     decoration: BoxDecoration(
@@ -388,7 +605,7 @@ class _DeliveryTrackingScreenState extends State<DeliveryTrackingScreen> {
                         const CircleAvatar(
                           backgroundColor: Color(0xFF136B3B),
                           radius: 18,
-                          child: Icon(Icons.delivery_dining_rounded, color: Colors.white, size: 20),
+                          child: Icon(Icons.storefront_rounded, color: Colors.white, size: 20),
                         ),
                         const SizedBox(width: 12),
                         Expanded(
@@ -396,7 +613,9 @@ class _DeliveryTrackingScreenState extends State<DeliveryTrackingScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                'Express Delivery Partner',
+                                _darkstoreName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: GoogleFonts.poppins(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w700,
@@ -404,7 +623,9 @@ class _DeliveryTrackingScreenState extends State<DeliveryTrackingScreen> {
                                 ),
                               ),
                               Text(
-                                'Suresh Patil • Assigned & En Route',
+                                currentStep >= 3
+                                    ? 'Local Express Rider • Out for Delivery'
+                                    : 'Live Hub Packing & Quality Check',
                                 style: GoogleFonts.poppins(
                                   fontSize: 11.5,
                                   color: AppColors.textMedium,
@@ -416,10 +637,13 @@ class _DeliveryTrackingScreenState extends State<DeliveryTrackingScreen> {
                         IconButton(
                           onPressed: () {
                             ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('Calling delivery partner Suresh Patil...')),
+                              SnackBar(
+                                content: Text('Connected to $_darkstoreName Support Desk'),
+                                backgroundColor: AppColors.primary,
+                              ),
                             );
                           },
-                          icon: const Icon(Icons.phone_in_talk_rounded, color: Color(0xFF136B3B), size: 22),
+                          icon: const Icon(Icons.support_agent_rounded, color: Color(0xFF136B3B), size: 24),
                         ),
                       ],
                     ),
@@ -427,8 +651,6 @@ class _DeliveryTrackingScreenState extends State<DeliveryTrackingScreen> {
                 ],
               ),
             ),
-
-            // Bottom Sticky Buttons: "Back to Home" and "View Details"
             Container(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
               decoration: BoxDecoration(
@@ -446,49 +668,44 @@ class _DeliveryTrackingScreenState extends State<DeliveryTrackingScreen> {
                 child: Row(
                   children: [
                     Expanded(
-                      child: SizedBox(
-                        height: 48,
-                        child: OutlinedButton(
-                          onPressed: _navigateToHome,
-                          style: OutlinedButton.styleFrom(
-                            side: const BorderSide(color: Color(0xFF136B3B), width: 1.5),
-                            foregroundColor: const Color(0xFF136B3B),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                            ),
+                      child: OutlinedButton(
+                        onPressed: _navigateToHome,
+                        style: OutlinedButton.styleFrom(
+                          side: const BorderSide(color: Color(0xFF136B3B), width: 1.5),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
                           ),
-                          child: Text(
-                            'Back to Home',
-                            style: GoogleFonts.poppins(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w700,
-                              color: const Color(0xFF136B3B),
-                            ),
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                        ),
+                        child: Text(
+                          'Back to Home',
+                          style: GoogleFonts.poppins(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            color: const Color(0xFF136B3B),
                           ),
                         ),
                       ),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
-                      child: SizedBox(
-                        height: 48,
-                        child: ElevatedButton(
-                          onPressed: _showOrderDetailsSheet,
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF136B3B),
-                            foregroundColor: Colors.white,
-                            elevation: 0,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                            ),
+                      child: ElevatedButton(
+                        onPressed: _showOrderDetailsSheet,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF136B3B),
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
                           ),
-                          child: Text(
-                            'Order Details',
-                            style: GoogleFonts.poppins(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white,
-                            ),
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          elevation: 0,
+                        ),
+                        child: Text(
+                          'Order Details',
+                          style: GoogleFonts.poppins(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
                           ),
                         ),
                       ),
@@ -503,73 +720,78 @@ class _DeliveryTrackingScreenState extends State<DeliveryTrackingScreen> {
     );
   }
 
-  Widget _buildStepper() {
-    final steps = [
-      {'title': 'Confirmed', 'icon': Icons.check_rounded},
-      {'title': 'Processing', 'icon': Icons.inventory_2_outlined},
-      {'title': 'Out for\nDelivery', 'icon': Icons.local_shipping_outlined},
-      {'title': 'Delivered', 'icon': Icons.done_all_rounded},
-    ];
-
+  Widget _buildStepper(int currentStep) {
     return Column(
       children: [
         Row(
-          children: List.generate(steps.length * 2 - 1, (index) {
-            if (index.isOdd) {
-              final stepIndex = (index - 1) ~/ 2;
-              final isPassed = _currentStep > stepIndex + 1;
-              return Expanded(
-                child: Container(
-                  height: 2,
-                  color: isPassed ? const Color(0xFF136B3B) : const Color(0xFFE0E0E0),
-                ),
-              );
-            }
-
-            final stepIndex = index ~/ 2;
-            final isCurrentOrPassed = _currentStep >= stepIndex + 1;
-
-            return Container(
-              width: 28,
-              height: 28,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: isCurrentOrPassed ? const Color(0xFF136B3B) : const Color(0xFFF5F5F5),
-                border: Border.all(
-                  color: isCurrentOrPassed ? const Color(0xFF136B3B) : const Color(0xFFCCCCCC),
-                  width: 1.5,
-                ),
-              ),
-              child: Icon(
-                steps[stepIndex]['icon'] as IconData,
-                size: 14,
-                color: isCurrentOrPassed ? Colors.white : const Color(0xFF888888),
-              ),
-            );
-          }),
+          children: [
+            _buildStepIcon(1, Icons.check, currentStep >= 1),
+            _buildStepLine(currentStep >= 2),
+            _buildStepIcon(2, Icons.inventory_2_outlined, currentStep >= 2),
+            _buildStepLine(currentStep >= 3),
+            _buildStepIcon(3, Icons.delivery_dining_outlined, currentStep >= 3),
+            _buildStepLine(currentStep >= 4),
+            _buildStepIcon(4, Icons.check_circle_outline_rounded, currentStep >= 4),
+          ],
         ),
         const SizedBox(height: 8),
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: List.generate(steps.length, (index) {
-            final isCurrentOrPassed = _currentStep >= index + 1;
-            return SizedBox(
-              width: 64,
-              child: Text(
-                steps[index]['title'] as String,
-                textAlign: TextAlign.center,
-                style: GoogleFonts.poppins(
-                  fontSize: 10.5,
-                  height: 1.2,
-                  fontWeight: isCurrentOrPassed ? FontWeight.w700 : FontWeight.w500,
-                  color: isCurrentOrPassed ? const Color(0xFF136B3B) : AppColors.textMuted,
-                ),
-              ),
-            );
-          }),
+          children: [
+            _buildStepLabel('Confirmed', currentStep >= 1),
+            _buildStepLabel('Processing', currentStep >= 2),
+            _buildStepLabel('Out for\nDelivery', currentStep >= 3, align: TextAlign.center),
+            _buildStepLabel('Delivered', currentStep >= 4, align: TextAlign.right),
+          ],
         ),
       ],
+    );
+  }
+
+  Widget _buildStepIcon(int step, IconData icon, bool isCompleted) {
+    return Container(
+      width: 32,
+      height: 32,
+      decoration: BoxDecoration(
+        color: isCompleted ? const Color(0xFF136B3B) : Colors.white,
+        shape: BoxShape.circle,
+        border: Border.all(
+          color: isCompleted ? const Color(0xFF136B3B) : const Color(0xFFCFD5D0),
+          width: 1.5,
+        ),
+      ),
+      child: Center(
+        child: Icon(
+          icon,
+          size: 16,
+          color: isCompleted ? Colors.white : const Color(0xFF8C9B90),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStepLine(bool isCompleted) {
+    return Expanded(
+      child: Container(
+        height: 2,
+        color: isCompleted ? const Color(0xFF136B3B) : const Color(0xFFE2E7E3),
+      ),
+    );
+  }
+
+  Widget _buildStepLabel(String label, bool isCompleted, {TextAlign align = TextAlign.left}) {
+    return SizedBox(
+      width: 64,
+      child: Text(
+        label,
+        textAlign: align,
+        style: GoogleFonts.poppins(
+          fontSize: 10.5,
+          fontWeight: isCompleted ? FontWeight.w700 : FontWeight.w500,
+          color: isCompleted ? const Color(0xFF136B3B) : const Color(0xFF8C9B90),
+          height: 1.2,
+        ),
+      ),
     );
   }
 }

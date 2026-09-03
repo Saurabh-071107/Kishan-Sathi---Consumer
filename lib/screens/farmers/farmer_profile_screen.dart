@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../core/constants/app_colors.dart';
+import '../../core/services/api_service.dart';
 import '../categories/category_product_list_screen.dart';
 
 class FarmerModel {
@@ -25,18 +26,20 @@ class FarmerModel {
     required this.experienceYears,
     required this.bio,
     required this.imagePath,
-    this.fpo = 'Khed Farmers Producer Co. (FPO #419)',
-    this.landArea = '4.5 Acres',
-    this.specialtyCrops = const ['Desi Tomato', 'Desi Potato', 'Desi Onion', 'Okra'],
+    this.fpo = 'Jaipur Kisan Producer Co. (FPO #204)',
+    this.landArea = '6.5 Acres',
+    this.specialtyCrops = const ['Wheat', 'Paddy Rice', 'Tomato', 'Potato'],
   });
 }
 
 class FarmerProfileScreen extends StatefulWidget {
   final FarmerModel? farmer;
+  final String? farmerId;
 
   const FarmerProfileScreen({
     super.key,
     this.farmer,
+    this.farmerId,
   });
 
   @override
@@ -44,32 +47,76 @@ class FarmerProfileScreen extends StatefulWidget {
 }
 
 class _FarmerProfileScreenState extends State<FarmerProfileScreen> {
-  late final FarmerModel _farmer;
+  FarmerModel? _farmer;
+  bool _isLoading = true;
 
   @override
   void initState() {
     super.initState();
-    _farmer = widget.farmer ??
-        const FarmerModel(
-          id: 'farmer_ramlal',
-          name: 'Ramlal Yadav',
-          village: 'Village: Khed, Pune, Maharashtra',
-          rating: 4.8,
-          ratingCount: 266,
-          experienceYears: 10,
-          bio:
-              'I have been practicing natural organic farming for over 10 years. All our produce is 100% chemical-free, nutrient-rich, and directly harvested for your kitchen.',
-          imagePath: 'assets/images/farmer_portrait.jpg',
-        );
+    if (widget.farmer != null) {
+      _farmer = widget.farmer;
+      _isLoading = false;
+    } else {
+      _fetchFarmerProfile(widget.farmerId ?? 'farmer_demo');
+    }
+  }
+
+  Future<void> _fetchFarmerProfile(String id) async {
+    try {
+      final res = await ApiService().get('/farmers/$id/profile');
+      if (res != null && mounted) {
+        final Map<String, dynamic> data = res is Map<String, dynamic> ? res : {};
+        final crops = (data['specialtyCrops'] as List?)?.map((e) => e.toString()).toList() ??
+            ['Wheat', 'Paddy Rice', 'Tomato', 'Potato'];
+
+        setState(() {
+          _farmer = FarmerModel(
+            id: data['id']?.toString() ?? id,
+            name: data['name']?.toString() ?? 'Suresh Kumar',
+            village: data['village']?.toString() ?? 'Village: Chomu, Jaipur, Rajasthan',
+            rating: (data['rating'] as num?)?.toDouble() ?? 4.8,
+            ratingCount: (data['ratingCount'] as num?)?.toInt() ?? 148,
+            experienceYears: (data['experienceYears'] as num?)?.toInt() ?? 12,
+            bio: data['bio']?.toString() ??
+                'Progressive farmer practicing integrated crop management with e-NAM quality standards.',
+            imagePath: 'assets/images/farmer_portrait.jpg',
+            fpo: data['fpo']?.toString() ?? 'Jaipur Kisan Producer Co. (FPO #204)',
+            landArea: data['landArea']?.toString() ?? '6.5 Acres',
+            specialtyCrops: crops,
+          );
+          _isLoading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _farmer = const FarmerModel(
+            id: 'farmer_demo',
+            name: 'Suresh Kumar',
+            village: 'Village: Chomu, Jaipur, Rajasthan',
+            rating: 4.8,
+            ratingCount: 148,
+            experienceYears: 12,
+            bio: 'Progressive farmer practicing integrated crop management with e-NAM quality standards.',
+            imagePath: 'assets/images/farmer_portrait.jpg',
+            fpo: 'Jaipur Kisan Producer Co. (FPO #204)',
+            landArea: '6.5 Acres',
+            specialtyCrops: ['Wheat', 'Paddy Rice', 'Tomato', 'Potato'],
+          );
+          _isLoading = false;
+        });
+      }
+    }
   }
 
   void _navigateToFarmerProducts() {
+    final farmerName = _farmer?.name ?? 'Farmer';
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (context) => const CategoryProductListScreen(
+        builder: (context) => CategoryProductListScreen(
           categoryId: 'vegetables',
-          categoryTitle: "Ramlal's Fresh Harvest",
+          categoryTitle: "$farmerName's Fresh Harvest",
         ),
       ),
     );
@@ -77,8 +124,35 @@ class _FarmerProfileScreenState extends State<FarmerProfileScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (_isLoading || _farmer == null) {
+      return Scaffold(
+        backgroundColor: const Color(0xFFFAF8F5),
+        appBar: AppBar(
+          backgroundColor: const Color(0xFFFAF8F5),
+          elevation: 0,
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back_rounded, color: AppColors.textDark, size: 24),
+            onPressed: () => Navigator.pop(context),
+          ),
+          title: Text(
+            'Our Farmers',
+            style: GoogleFonts.poppins(
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
+              color: const Color(0xFF1B241E),
+            ),
+          ),
+        ),
+        body: const Center(
+          child: CircularProgressIndicator(color: Color(0xFF136B3B)),
+        ),
+      );
+    }
+
+    final farmer = _farmer!;
+
     return Scaffold(
-      backgroundColor: const Color(0xFFFAF8F5), // Light warm natural theme
+      backgroundColor: const Color(0xFFFAF8F5),
       appBar: AppBar(
         backgroundColor: const Color(0xFFFAF8F5),
         elevation: 0,
@@ -103,7 +177,6 @@ class _FarmerProfileScreenState extends State<FarmerProfileScreen> {
               physics: const BouncingScrollPhysics(),
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
               children: [
-                // Main Farmer Card (Faithfully matching the attached mockup)
                 Container(
                   decoration: BoxDecoration(
                     color: Colors.white,
@@ -120,130 +193,158 @@ class _FarmerProfileScreenState extends State<FarmerProfileScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      // 1. Farmer Portrait Hero Image in Lush Field
-                      ClipRRect(
-                        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-                        child: Container(
-                          height: 220,
-                          width: double.infinity,
-                          decoration: BoxDecoration(
-                            color: Colors.green.shade100,
-                          ),
-                          child: Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              // Farm Field Background
-                              Image.asset(
-                                'assets/images/home/header_farm_bg.png',
-                                fit: BoxFit.cover,
-                                errorBuilder: (context, error, stackTrace) => Container(
-                                  color: const Color(0xFFC8E6C9),
-                                ),
+                      Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 76,
+                              height: 76,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: const Color(0xFF136B3B),
+                                border: Border.all(color: const Color(0xFFD4EAD9), width: 2.5),
                               ),
-                              // Farmer Image
-                              Image.asset(
-                                _farmer.imagePath,
-                                fit: BoxFit.cover,
-                                alignment: Alignment.topCenter,
-                                errorBuilder: (context, error, stackTrace) => Image.asset(
-                                  'assets/images/home/header_farmer.png',
-                                  fit: BoxFit.contain,
-                                  alignment: Alignment.bottomCenter,
-                                  errorBuilder: (context, error, stackTrace) => const Center(
-                                    child: Icon(Icons.person_rounded, size: 80, color: Color(0xFF136B3B)),
+                              child: const Icon(Icons.person_rounded, color: Colors.white, size: 42),
+                            ),
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    farmer.name,
+                                    style: GoogleFonts.poppins(
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.w800,
+                                      color: const Color(0xFF17281E),
+                                    ),
                                   ),
-                                ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    farmer.village,
+                                    style: GoogleFonts.poppins(
+                                      fontSize: 12.5,
+                                      color: const Color(0xFF5D7063),
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Row(
+                                    children: [
+                                      const Icon(Icons.star_rounded, color: Color(0xFFF59E0B), size: 16),
+                                      const SizedBox(width: 3),
+                                      Text(
+                                        farmer.rating.toString(),
+                                        style: GoogleFonts.poppins(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: const Color(0xFF17281E),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 3),
+                                      Text(
+                                        '(${farmer.ratingCount} reviews)',
+                                        style: GoogleFonts.poppins(
+                                          fontSize: 11.5,
+                                          color: const Color(0xFF76897D),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
                               ),
-                            ],
-                          ),
+                            ),
+                          ],
                         ),
                       ),
-
-                      // 2. Farmer Details Section
+                      const Divider(height: 1, color: Color(0xFFF1EDE4)),
                       Padding(
-                        padding: const EdgeInsets.all(18),
+                        padding: const EdgeInsets.all(16),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            // Farmer Name
                             Text(
-                              _farmer.name,
+                              'Farm & Producer Details',
                               style: GoogleFonts.poppins(
-                                fontSize: 19,
-                                fontWeight: FontWeight.w800,
-                                color: const Color(0xFF1B241E),
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                color: const Color(0xFF17281E),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              farmer.fpo,
+                              style: GoogleFonts.poppins(
+                                fontSize: 13,
+                                color: const Color(0xFF136B3B),
+                                fontWeight: FontWeight.w600,
                               ),
                             ),
                             const SizedBox(height: 4),
-
-                            // Village / Location
-                            Row(
-                              children: [
-                                const Icon(
-                                  Icons.location_on_rounded,
-                                  size: 15,
-                                  color: Color(0xFF136B3B),
-                                ),
-                                const SizedBox(width: 4),
-                                Expanded(
-                                  child: Text(
-                                    _farmer.village,
-                                    style: GoogleFonts.poppins(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w500,
-                                      color: AppColors.textMedium,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-
-                            const SizedBox(height: 8),
-
-                            // Star Rating & Reviews
-                            Row(
-                              children: [
-                                const Icon(
-                                  Icons.star_rounded,
-                                  color: Color(0xFFFFA000),
-                                  size: 18,
-                                ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  '${_farmer.rating.toStringAsFixed(1)} (${_farmer.ratingCount} Ratings)',
-                                  style: GoogleFonts.poppins(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                    color: const Color(0xFF1F2421),
-                                  ),
-                                ),
-                              ],
-                            ),
-
-                            const SizedBox(height: 14),
-                            const Divider(color: Color(0xFFF0ECE1), height: 1, thickness: 1),
-                            const SizedBox(height: 14),
-
-                            // Farmer Bio / Story Quote
                             Text(
-                              _farmer.bio,
+                              'Total Cultivated Land: ${farmer.landArea}',
                               style: GoogleFonts.poppins(
-                                fontSize: 13,
-                                height: 1.5,
-                                color: const Color(0xFF37474F),
+                                fontSize: 12.5,
+                                color: const Color(0xFF4C5E52),
                               ),
                             ),
-
+                            const SizedBox(height: 14),
+                            Text(
+                              'Specialty Produce',
+                              style: GoogleFonts.poppins(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                color: const Color(0xFF17281E),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: farmer.specialtyCrops.map((crop) => Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFE8F5E9),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: const Color(0xFFC8E6C9)),
+                                ),
+                                child: Text(
+                                  crop,
+                                  style: GoogleFonts.poppins(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: const Color(0xFF136B3B),
+                                  ),
+                                ),
+                              )).toList(),
+                            ),
                             const SizedBox(height: 16),
-
-                            // Badges (Natural Farming & Direct Harvest)
+                            Text(
+                              'About the Farmer',
+                              style: GoogleFonts.poppins(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                color: const Color(0xFF17281E),
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              farmer.bio,
+                              style: GoogleFonts.poppins(
+                                fontSize: 13,
+                                color: const Color(0xFF4B5E51),
+                                height: 1.45,
+                              ),
+                            ),
+                            const SizedBox(height: 16),
                             Wrap(
                               spacing: 8,
                               runSpacing: 8,
                               children: [
-                                _buildFeatureBadge(Icons.eco_rounded, '10+ Years Natural Farming'),
-                                _buildFeatureBadge(Icons.verified_user_rounded, '100% Chemical Free'),
-                                _buildFeatureBadge(Icons.agriculture_rounded, 'FPO #419 Certified'),
+                                _buildFeatureBadge(Icons.eco_rounded, '${farmer.experienceYears}+ Years Farming'),
+                                _buildFeatureBadge(Icons.verified_user_rounded, 'e-NAM Quality Certified'),
+                                _buildFeatureBadge(Icons.agriculture_rounded, 'Registered Farmer'),
                               ],
                             ),
                           ],
@@ -252,13 +353,10 @@ class _FarmerProfileScreenState extends State<FarmerProfileScreen> {
                     ],
                   ),
                 ),
-
                 const SizedBox(height: 16),
               ],
             ),
           ),
-
-          // Bottom Sticky Button (Matching reference mockup: "View Farmer's Produce")
           Container(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
             decoration: BoxDecoration(

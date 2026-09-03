@@ -10,10 +10,11 @@ class ApiService {
 
   static final List<String> _candidateBaseUrls = [
     configuredBaseUrl,
-    'http://127.0.0.1:3000/api',
-    'http://10.0.2.2:3000/api',
+    'http://localhost:3000/api',
     'http://192.168.107.214:3000/api',
     'http://192.168.46.23:3000/api',
+    'http://10.0.2.2:3000/api',
+    'http://127.0.0.1:3000/api',
   ];
 
   String _activeBaseUrl = configuredBaseUrl;
@@ -40,20 +41,20 @@ class ApiService {
 
   Future<http.Response> _executeWithFallback(Future<http.Response> Function(String base) requestFn) async {
     try {
-      final res = await requestFn(_activeBaseUrl).timeout(const Duration(milliseconds: 2500));
+      final res = await requestFn(_activeBaseUrl).timeout(const Duration(milliseconds: 3000));
       return res;
     } catch (_) {
       for (final candidate in _candidateBaseUrls) {
         if (candidate == _activeBaseUrl) continue;
         try {
-          final res = await requestFn(candidate).timeout(const Duration(milliseconds: 2000));
+          final res = await requestFn(candidate).timeout(const Duration(milliseconds: 2500));
           _activeBaseUrl = candidate;
           return res;
         } catch (_) {
           continue;
         }
       }
-      rethrow;
+      throw Exception('Could not connect to backend server. Make sure backend is running and phone is connected to computer/Wi-Fi.');
     }
   }
 
@@ -76,37 +77,96 @@ class ApiService {
   }
 
   dynamic _handleResponse(http.Response response) {
+    dynamic decoded;
+    try {
+      decoded = jsonDecode(response.body);
+    } catch (_) {
+      decoded = null;
+    }
+
     if (response.statusCode >= 200 && response.statusCode < 300) {
-      final decoded = jsonDecode(response.body);
-      if (decoded['success'] == true) {
+      if (decoded is Map && decoded['success'] == true) {
         return decoded['data'] ?? decoded;
       }
-      throw Exception(decoded['message'] ?? 'API Error');
+      return decoded;
     } else {
-      throw Exception('HTTP Error: ${response.statusCode}');
+      final msg = (decoded is Map ? decoded['message'] : null) ?? 'HTTP Error ${response.statusCode}';
+      throw Exception(msg);
     }
   }
 
   // --- Specific Endpoints for Consumer ---
   
-  Future<List<dynamic>> getProduce({String? category}) async {
+  Future<Map<String, dynamic>> getAssignedDarkstore({String? pincode, String? district}) async {
+    String endpoint = '/consumers/assigned-darkstore';
+    final params = <String>[];
+    if (pincode != null && pincode.isNotEmpty) params.add('pincode=$pincode');
+    if (district != null && district.isNotEmpty) params.add('district=$district');
+    if (params.isNotEmpty) endpoint += '?${params.join('&')}';
+    final result = await get(endpoint);
+    return result as Map<String, dynamic>;
+  }
+
+  Future<List<dynamic>> getDarkstores() async {
+    final result = await get('/darkstores');
+    return result as List<dynamic>;
+  }
+
+  Future<List<dynamic>> getProduce({
+    String? darkstoreId,
+    String? category,
+    String? search,
+    String? pincode,
+    String? district,
+  }) async {
     String endpoint = '/consumers/produce';
-    if (category != null) {
-      endpoint += '?category=$category';
-    }
-    return await get(endpoint) as List<dynamic>;
+    final params = <String>[];
+    if (darkstoreId != null && darkstoreId.isNotEmpty) params.add('darkstore_id=$darkstoreId');
+    if (category != null && category.isNotEmpty && category != 'All') params.add('category=$category');
+    if (search != null && search.isNotEmpty) params.add('search=$search');
+    if (pincode != null && pincode.isNotEmpty) params.add('pincode=$pincode');
+    if (district != null && district.isNotEmpty) params.add('district=$district');
+    if (params.isNotEmpty) endpoint += '?${params.join('&')}';
+    
+    final result = await get(endpoint);
+    if (result is List) return result;
+    if (result is Map && result['data'] is List) return result['data'] as List<dynamic>;
+    return [];
   }
 
   Future<List<dynamic>> getMandiRates() async {
     return await get('/consumers/mandi-rates') as List<dynamic>;
   }
 
-  Future<List<dynamic>> getCategories() async {
-    return await get('/consumers/categories') as List<dynamic>;
+  Future<List<dynamic>> getCategories({String? darkstoreId}) async {
+    String endpoint = '/consumers/categories';
+    if (darkstoreId != null && darkstoreId.isNotEmpty) {
+      endpoint += '?darkstore_id=$darkstoreId';
+    }
+    return await get(endpoint) as List<dynamic>;
   }
 
   Future<dynamic> placeOrder(Map<String, dynamic> orderData) async {
     return await post('/consumers/orders', orderData);
+  }
+
+  Future<Map<String, dynamic>> requestStockNotification({
+    required String darkstoreId,
+    required String productName,
+    String? itemId,
+    String? consumerPhone,
+    String? consumerName,
+  }) async {
+    final payload = <String, dynamic>{
+      'darkstore_id': darkstoreId,
+      'product_name': productName,
+    };
+    if (itemId != null) payload['item_id'] = itemId;
+    if (consumerPhone != null) payload['consumer_phone'] = consumerPhone;
+    if (consumerName != null) payload['consumer_name'] = consumerName;
+
+    final result = await post('/consumers/notify-stock', payload);
+    return result as Map<String, dynamic>;
   }
 
   Future<Map<String, dynamic>> createConsumerSession({
@@ -114,14 +174,67 @@ class ApiService {
     required String otp,
     String? fullName,
     String? pincode,
+    String? district,
   }) async {
-    final result = await post('/auth/consumer/session', {
+    final payload = <String, dynamic>{
       'mobile': mobile,
       'otp': otp,
-      if (fullName != null) 'full_name': fullName,
-      if (pincode != null) 'pincode': pincode,
-    }) as Map<String, dynamic>;
-    setToken(result['token'] as String);
+    };
+    if (fullName != null) payload['full_name'] = fullName;
+    if (pincode != null) payload['pincode'] = pincode;
+    if (district != null) payload['district'] = district;
+
+    final result = await post('/auth/consumer/session', payload) as Map<String, dynamic>;
+    if (result['token'] != null) {
+      setToken(result['token'] as String);
+    }
     return result;
   }
+
+  Future<Map<String, dynamic>> loginWithCredentials({
+    required String identifier,
+    required String pinOrPassword,
+  }) async {
+    final result = await post('/auth/login', {
+      'username': identifier,
+      'mobile': identifier,
+      'pin': pinOrPassword,
+      'password': pinOrPassword,
+    }) as Map<String, dynamic>;
+    if (result['token'] != null) {
+      setToken(result['token'] as String);
+    }
+    return result;
+  }
+
+  Future<Map<String, dynamic>> registerConsumer({
+    required String name,
+    required String phone,
+    required String pincode,
+    String? district,
+    String? address,
+    String? pinOrPassword,
+  }) async {
+    final payload = <String, dynamic>{
+      'role': 'consumer',
+      'full_name': name,
+      'mobile': phone,
+      'username': phone,
+      'pincode': pincode,
+      'pin': pinOrPassword ?? '1234',
+    };
+    if (district != null) payload['district'] = district;
+
+    final result = await post('/auth/register', payload) as Map<String, dynamic>;
+    if (result['token'] != null) {
+      setToken(result['token'] as String);
+    }
+    return result;
+  }
+
+  Future<Map<String, dynamic>> getMe() async {
+    final result = await get('/auth/me');
+    return result as Map<String, dynamic>;
+  }
 }
+

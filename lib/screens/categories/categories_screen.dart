@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/services/api_service.dart';
+import '../../core/state/auth_manager.dart';
 import 'category_product_list_screen.dart';
 
 class CategoryItem {
@@ -51,21 +52,27 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
   
   Future<void> _fetchCategories() async {
     try {
-      final data = await ApiService().getCategories();
-      setState(() {
-        _allCategories = data.map((c) => CategoryItem(
-          id: c['category']?.toString().toLowerCase() ?? '',
-          title: c['category']?.toString() ?? 'Category',
-          subtitle: 'Starts at ₹${c['min_price'] ?? 0}',
-          imagePath: _getImageForCategory(c['category']?.toString()),
-          itemCount: '${c['item_count']} Items',
-        )).toList();
-        _isLoading = false;
-      });
-    } catch (e) {
-      setState(() {
-        _isLoading = false;
-      });
+      final activeDsId = AuthManager.instance.darkstoreId;
+      final data = await ApiService().getCategories(darkstoreId: activeDsId);
+      if (mounted) {
+        setState(() {
+          _allCategories = data.map((c) => CategoryItem(
+            id: c['category']?.toString().toLowerCase() ?? '',
+            title: c['category']?.toString() ?? 'Category',
+            subtitle: 'Starts at ₹${c['min_price'] ?? 20}',
+            imagePath: _getImageForCategory(c['category']?.toString()),
+            itemCount: '${c['item_count']} Products',
+          )).toList();
+          _isLoading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _allCategories = [];
+          _isLoading = false;
+        });
+      }
     }
   }
   

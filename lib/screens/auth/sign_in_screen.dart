@@ -14,10 +14,11 @@ class SignInScreen extends StatefulWidget {
 
 class _SignInScreenState extends State<SignInScreen> {
   final _phoneController = TextEditingController();
+  final _passwordController = TextEditingController();
   final _formKey = GlobalKey<FormState>();
   bool _useOtp = true;
-  final _passwordController = TextEditingController();
   bool _obscurePassword = true;
+  bool _isLoading = false;
 
   @override
   void dispose() {
@@ -28,23 +29,35 @@ class _SignInScreenState extends State<SignInScreen> {
 
   void _handleSignIn() async {
     if (_formKey.currentState?.validate() ?? false) {
+      setState(() => _isLoading = true);
       try {
-        await AuthManager.instance.login(phone: _phoneController.text.trim());
+        if (_useOtp) {
+          await AuthManager.instance.login(phone: _phoneController.text.trim());
+        } else {
+          await AuthManager.instance.loginWithPassword(
+            identifier: _phoneController.text.trim(),
+            password: _passwordController.text.trim(),
+          );
+        }
       } catch (error) {
         if (!mounted) return;
+        setState(() => _isLoading = false);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Sign in failed: $error'), backgroundColor: AppColors.error),
+          SnackBar(
+            content: Text('Sign in failed: ${error.toString().replaceAll("Exception:", "").trim()}'),
+            backgroundColor: AppColors.error,
+          ),
         );
         return;
       }
 
       if (!mounted) return;
+      setState(() => _isLoading = false);
+      final darkstoreName = AuthManager.instance.darkstoreName;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            _useOtp
-                ? 'OTP verified! Welcome to Kisan Sathi'
-                : 'Logged in successfully!',
+            'Welcome! Connected to $darkstoreName',
             style: GoogleFonts.poppins(),
           ),
           backgroundColor: AppColors.primary,
@@ -295,14 +308,20 @@ class _SignInScreenState extends State<SignInScreen> {
                         borderRadius: BorderRadius.circular(14),
                       ),
                     ),
-                    child: Text(
-                      _useOtp ? 'Get OTP' : 'Sign In',
-                      style: GoogleFonts.poppins(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.white,
-                      ),
-                    ),
+                    child: _isLoading
+                        ? const SizedBox(
+                            width: 24,
+                            height: 24,
+                            child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5),
+                          )
+                        : Text(
+                            _useOtp ? 'Get OTP & Sign In' : 'Sign In',
+                            style: GoogleFonts.poppins(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.white,
+                            ),
+                          ),
                   ),
                 ),
                 const SizedBox(height: 24),

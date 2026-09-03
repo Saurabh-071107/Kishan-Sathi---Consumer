@@ -8,6 +8,8 @@ import '../navigation/main_navigation_screen.dart';
 import '../orders/delivery_tracking_screen.dart';
 import '../../core/services/api_service.dart';
 
+import '../../core/state/auth_manager.dart';
+
 class PaymentMethodModel {
   final String id;
   final String title;
@@ -87,6 +89,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
   ];
 
   bool _isProcessing = false;
+  String _confirmedOrderId = 'CORD-772195';
 
   Future<void> _processPayment() async {
     if (_isProcessing) return;
@@ -99,12 +102,27 @@ class _PaymentScreenState extends State<PaymentScreen> {
 
     try {
       final items = CartManager.instance.items;
-      for (final item in items) {
-        await ApiService().placeOrder({
-          'produce_id': item.id,
-          'quantity_kg': item.quantity,
-          'notes': 'Delivery slot: ${widget.slot?.displaySummary ?? "ASAP"}',
-        });
+      final payload = {
+        'darkstore_id': AuthManager.instance.darkstoreId,
+        'items': items.map((item) => {
+          'id': item.id,
+          'name': item.name,
+          'pack_size': item.packSize,
+          'qty': item.quantity,
+          'unit_price': item.unitPrice,
+          'image_path': item.imagePath,
+          'weight_per_unit': item.weightPerUnit,
+        }).toList(),
+        'delivery_address': widget.address?.formattedAddress ?? AuthManager.instance.userAddress,
+        'delivery_slot': widget.slot?.displaySummary ?? 'Express 5-10 Min',
+        'payment_method': selected.title,
+        'total_amount': widget.totalAmount,
+        'notes': 'Delivery to: ${widget.address?.formattedAddress ?? AuthManager.instance.userAddress} | Slot: ${widget.slot?.displaySummary ?? "Express 5-10 Min"}',
+      };
+
+      final orderRes = await ApiService().placeOrder(payload);
+      if (orderRes != null && orderRes is Map && orderRes['data'] != null) {
+        _confirmedOrderId = orderRes['data']['id']?.toString() ?? _confirmedOrderId;
       }
       
       if (!mounted) return;
@@ -120,12 +138,17 @@ class _PaymentScreenState extends State<PaymentScreen> {
         _isProcessing = false;
       });
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to place order: $e')),
+        SnackBar(
+          content: Text('Failed to place order: ${e.toString().replaceAll("Exception:", "").trim()}'),
+          backgroundColor: AppColors.error,
+          duration: const Duration(seconds: 4),
+        ),
       );
     }
   }
 
   void _showSuccessDialog(String paymentMethodTitle) {
+    final darkstoreName = AuthManager.instance.darkstoreName;
     showDialog(
       context: context,
       barrierDismissible: false,
@@ -155,6 +178,15 @@ class _PaymentScreenState extends State<PaymentScreen> {
                 color: AppColors.textDark,
               ),
             ),
+            const SizedBox(height: 4),
+            Text(
+              'Order #$_confirmedOrderId',
+              style: GoogleFonts.poppins(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: AppColors.textMedium,
+              ),
+            ),
             const SizedBox(height: 6),
             Text(
               'Paid ₹${widget.totalAmount.toStringAsFixed(0)} via $paymentMethodTitle',
@@ -166,9 +198,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
             ),
             const SizedBox(height: 8),
             Text(
-              widget.slot != null
-                  ? '📅 Scheduled for ${widget.slot!.displaySummary}'
-                  : '⚡ Express rider arriving in 5 minutes!',
+              '⚡ Order sent to $darkstoreName for packing!',
               textAlign: TextAlign.center,
               style: GoogleFonts.poppins(fontSize: 12, color: AppColors.textMedium),
             ),
@@ -182,13 +212,25 @@ class _PaymentScreenState extends State<PaymentScreen> {
                   if (widget.onPaymentSuccess != null) {
                     widget.onPaymentSuccess!();
                   }
+                  final itemsList = CartManager.instance.items.map((c) => {
+                    'name': c.name,
+                    'pack_size': c.packSize,
+                    'qty': c.quantity,
+                    'unit': c.weightPerUnit,
+                    'price': c.unitPrice,
+                  }).toList();
+
                   Navigator.pushReplacement(
                     context,
                     MaterialPageRoute(
                       builder: (context) => DeliveryTrackingScreen(
+                        orderId: _confirmedOrderId,
+                        orderDate: 'Today, ${TimeOfDay.now().format(context)}',
                         totalAmount: widget.totalAmount,
-                        expectedSlot: widget.slot?.displaySummary ?? '19 May 2024, Morning 9 AM - 11 AM',
-                        deliveryAddress: widget.address?.formattedAddress ?? '101, Green Vihar Society, Viman Nagar, Pune - 411014',
+                        expectedSlot: widget.slot?.displaySummary ?? 'Express 5-10 Min',
+                        totalItems: itemsList.length,
+                        items: itemsList,
+                        deliveryAddress: widget.address?.formattedAddress ?? AuthManager.instance.userAddress,
                       ),
                     ),
                   );

@@ -19,6 +19,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
   final _emailController = TextEditingController();
   final _pincodeController = TextEditingController();
   bool _agreedToTerms = true;
+  bool _isLoading = false;
 
   @override
   void dispose() {
@@ -41,26 +42,34 @@ class _SignUpScreenState extends State<SignUpScreen> {
         return;
       }
 
+      setState(() => _isLoading = true);
+
       try {
-        await AuthManager.instance.login(
+        await AuthManager.instance.registerAccount(
           name: _nameController.text.trim(),
           phone: _phoneController.text.trim(),
-          email: _emailController.text.trim(),
+          pincode: _pincodeController.text.trim(),
           address: '${_pincodeController.text.trim()} - Delivery Address',
         );
       } catch (error) {
         if (!mounted) return;
+        setState(() => _isLoading = false);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Registration failed: $error'), backgroundColor: AppColors.error),
+          SnackBar(
+            content: Text('Registration failed: ${error.toString().replaceAll("Exception:", "").trim()}'),
+            backgroundColor: AppColors.error,
+          ),
         );
         return;
       }
 
       if (!mounted) return;
+      setState(() => _isLoading = false);
+      final darkstoreName = AuthManager.instance.darkstoreName;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Account created! Welcome to Kisan Sathi',
+            'Account created! Connected to $darkstoreName',
             style: GoogleFonts.poppins(),
           ),
           backgroundColor: AppColors.primary,
@@ -247,14 +256,20 @@ class _SignUpScreenState extends State<SignUpScreen> {
                         borderRadius: BorderRadius.circular(14),
                       ),
                     ),
-                    child: Text(
-                      'Register & Continue',
-                      style: GoogleFonts.poppins(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.white,
-                      ),
-                    ),
+                    child: _isLoading
+                        ? const SizedBox(
+                            width: 24,
+                            height: 24,
+                            child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5),
+                          )
+                        : Text(
+                            'Register & Continue',
+                            style: GoogleFonts.poppins(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.white,
+                            ),
+                          ),
                   ),
                 ),
                 const SizedBox(height: 20),

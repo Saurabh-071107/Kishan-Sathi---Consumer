@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../core/constants/app_colors.dart';
+import '../../core/state/auth_manager.dart';
 import '../../core/state/cart_manager.dart';
 import '../products/product_detail_screen.dart';
 import '../navigation/main_navigation_screen.dart';
@@ -15,6 +16,11 @@ class ProductItem {
   final String harvestSource;
   final String imagePath;
   final double rating;
+  final bool isAvailable;
+  final double availableQty;
+  final String status;
+  final String? darkstoreId;
+  final String? darkstoreName;
 
   const ProductItem({
     required this.id,
@@ -25,6 +31,11 @@ class ProductItem {
     this.harvestSource = 'Fresh from Farm',
     required this.imagePath,
     this.rating = 4.8,
+    this.isAvailable = true,
+    this.availableQty = 100.0,
+    this.status = 'In Stock',
+    this.darkstoreId,
+    this.darkstoreName,
   });
 }
 
@@ -48,6 +59,7 @@ class _CategoryProductListScreenState extends State<CategoryProductListScreen> {
   bool _isSearchOpen = false;
   final TextEditingController _searchController = TextEditingController();
   final CartManager _cartManager = CartManager.instance;
+  final Set<String> _notifiedProductIds = {};
 
   late final Map<String, List<String>> _categorySubCategories;
   late Map<String, List<ProductItem>> _categoryProducts;
@@ -62,18 +74,38 @@ class _CategoryProductListScreenState extends State<CategoryProductListScreen> {
 
   Future<void> _fetchProducts() async {
     try {
-      final products = await ApiService().getProduce(category: widget.categoryTitle);
+      final activeDarkstoreId = AuthManager.instance.darkstoreId;
+      final products = await ApiService().getProduce(
+        darkstoreId: activeDarkstoreId,
+        category: widget.categoryTitle,
+      );
       setState(() {
         _categoryProducts = {
-          widget.categoryId: products.map((p) => ProductItem(
-            id: p['id']?.toString() ?? '1',
-            name: p['product_name'] ?? 'Produce',
-            subCategory: 'Fresh',
-            price: (p['price_per_kg'] as num?)?.toDouble() ?? 0.0,
-            unit: 'kg',
-            harvestSource: p['farmer_name'] ?? 'Fresh from Farm',
-            imagePath: 'assets/images/products/${widget.categoryId == 'vegetables' ? 'tomato' : widget.categoryId == 'fruits' ? 'papaya' : 'wheat'}.jpg', // Fallback
-          )).toList()
+          widget.categoryId: products.map((p) {
+            final isOutOfStock = p['is_available'] == false ||
+                p['status'] == 'Out of Stock' ||
+                ((p['available_qty'] as num?)?.toDouble() ?? 10) <= 0;
+
+            final price = (p['price_per_unit'] as num?)?.toDouble() ??
+                (p['price_per_kg'] as num?)?.toDouble() ??
+                24.0;
+
+            final prodName = p['product_name']?.toString() ?? 'Produce';
+            return ProductItem(
+              id: p['id']?.toString() ?? '1',
+              name: prodName,
+              subCategory: 'Fresh',
+              price: price,
+              unit: p['unit']?.toString() ?? 'kg',
+              harvestSource: p['farmer_name']?.toString() ?? 'Local Fresh Hub',
+              imagePath: _getImageForProduct(prodName, widget.categoryId),
+              isAvailable: !isOutOfStock,
+              availableQty: (p['available_qty'] as num?)?.toDouble() ?? 0.0,
+              status: p['status']?.toString() ?? (isOutOfStock ? 'Out of Stock' : 'In Stock'),
+              darkstoreId: p['darkstore_id']?.toString() ?? activeDarkstoreId,
+              darkstoreName: p['darkstore_name']?.toString() ?? AuthManager.instance.darkstoreName,
+            );
+          }).toList()
         };
         _isLoading = false;
       });
@@ -83,6 +115,51 @@ class _CategoryProductListScreenState extends State<CategoryProductListScreen> {
         _isLoading = false;
       });
     }
+  }
+
+  String _getImageForProduct(String name, String categoryId) {
+    final lower = name.toLowerCase();
+    if (lower.contains('tomato')) return 'assets/images/products/tomato.jpg';
+    if (lower.contains('potato') || lower.contains('aloo')) return 'assets/images/products/potato.jpg';
+    if (lower.contains('onion') || lower.contains('pyaz')) return 'assets/images/products/onion.jpg';
+    if (lower.contains('banana') || lower.contains('kela')) return 'assets/images/products/banana.jpg';
+    if (lower.contains('apple') || lower.contains('seb')) return 'assets/images/products/apple.jpg';
+    if (lower.contains('papaya')) return 'assets/images/products/papaya.jpg';
+    if (lower.contains('wheat') || lower.contains('atta') || lower.contains('gehu')) return 'assets/images/products/wheat.jpg';
+    if (lower.contains('rice') || lower.contains('chawal') || lower.contains('basmati')) return 'assets/images/products/rice.jpg';
+    if (lower.contains('dal') || lower.contains('pulse') || lower.contains('chana') || lower.contains('toor')) return 'assets/images/products/moong_dal.jpg';
+    if (lower.contains('milk') || lower.contains('ghee') || lower.contains('paneer')) return 'assets/images/products/milk.jpg';
+    if (lower.contains('oil') || lower.contains('mustard') || lower.contains('sarson')) return 'assets/images/products/oil.jpg';
+    
+    if (categoryId == 'vegetables') return 'assets/images/products/tomato.jpg';
+    if (categoryId == 'fruits') return 'assets/images/products/papaya.jpg';
+    if (categoryId == 'grains') return 'assets/images/products/wheat.jpg';
+    if (categoryId == 'pulses') return 'assets/images/products/moong_dal.jpg';
+    return 'assets/images/products/tomato.jpg';
+  }
+
+  void _handleNotifyMe(ProductItem item) async {
+    setState(() {
+      _notifiedProductIds.add(item.id);
+    });
+    try {
+      await ApiService().requestStockNotification(
+        darkstoreId: item.darkstoreId ?? AuthManager.instance.darkstoreId,
+        productName: item.name,
+        itemId: item.id,
+        consumerPhone: AuthManager.instance.userPhone,
+        consumerName: AuthManager.instance.userName,
+      );
+    } catch (_) {}
+
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('🔔 Notification set for ${item.name}! We will alert you when stock arrives at ${item.darkstoreName ?? AuthManager.instance.darkstoreName}.'),
+        backgroundColor: const Color(0xFF136B3B),
+        duration: const Duration(seconds: 3),
+      ),
+    );
   }
 
   @override
@@ -429,25 +506,49 @@ class _CategoryProductListScreenState extends State<CategoryProductListScreen> {
                                     child: Row(
                                       children: [
                                         // Real Product Image (Square with soft border & organic bg)
-                                        Container(
-                                          width: 78,
-                                          height: 78,
-                                          decoration: BoxDecoration(
-                                            color: const Color(0xFFF9FBF7),
-                                            borderRadius: BorderRadius.circular(14),
-                                            border: Border.all(color: const Color(0xFFE8EDE4), width: 1.2),
-                                          ),
-                                          padding: const EdgeInsets.all(4),
-                                          child: ClipRRect(
-                                            borderRadius: BorderRadius.circular(10),
-                                            child: Image.asset(
-                                              item.imagePath,
-                                              fit: BoxFit.cover,
-                                              errorBuilder: (context, error, stackTrace) => const Center(
-                                                child: Icon(Icons.eco_rounded, color: AppColors.primary, size: 36),
+                                        Stack(
+                                          children: [
+                                            Container(
+                                              width: 78,
+                                              height: 78,
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFFF9FBF7),
+                                                borderRadius: BorderRadius.circular(14),
+                                                border: Border.all(color: const Color(0xFFE8EDE4), width: 1.2),
+                                              ),
+                                              padding: const EdgeInsets.all(4),
+                                              child: ClipRRect(
+                                                borderRadius: BorderRadius.circular(10),
+                                                child: Image.asset(
+                                                  item.imagePath,
+                                                  fit: BoxFit.cover,
+                                                  errorBuilder: (context, error, stackTrace) => const Center(
+                                                    child: Icon(Icons.eco_rounded, color: AppColors.primary, size: 36),
+                                                  ),
+                                                ),
                                               ),
                                             ),
-                                          ),
+                                            if (!item.isAvailable || item.status == 'Out of Stock')
+                                              Positioned(
+                                                top: 4,
+                                                left: 4,
+                                                child: Container(
+                                                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                                                  decoration: BoxDecoration(
+                                                    color: const Color(0xFFD32F2F),
+                                                    borderRadius: BorderRadius.circular(4),
+                                                  ),
+                                                  child: Text(
+                                                    'Out of Stock',
+                                                    style: GoogleFonts.poppins(
+                                                      fontSize: 8,
+                                                      fontWeight: FontWeight.w700,
+                                                      color: Colors.white,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                          ],
                                         ),
                                         const SizedBox(width: 14),
 
@@ -490,11 +591,11 @@ class _CategoryProductListScreenState extends State<CategoryProductListScreen> {
                                               ),
                                               const SizedBox(height: 3),
                                               Text(
-                                                item.harvestSource,
+                                                item.isAvailable ? item.harvestSource : 'Out of stock in ${item.darkstoreName ?? "hub"}',
                                                 style: GoogleFonts.poppins(
                                                   fontSize: 11,
                                                   fontWeight: FontWeight.w600,
-                                                  color: const Color(0xFF136B3B),
+                                                  color: item.isAvailable ? const Color(0xFF136B3B) : const Color(0xFFD32F2F),
                                                 ),
                                               ),
                                             ],
@@ -507,8 +608,52 @@ class _CategoryProductListScreenState extends State<CategoryProductListScreen> {
 
                                 const SizedBox(width: 8),
 
-                                // Add / Stepper Button (Solid Green #136B3B)
-                                if (qty == 0)
+                                // Add / Stepper Button OR Notify Me Button
+                                if (!item.isAvailable || item.status == 'Out of Stock')
+                                  InkWell(
+                                    onTap: () => _handleNotifyMe(item),
+                                    borderRadius: BorderRadius.circular(10),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                      decoration: BoxDecoration(
+                                        color: _notifiedProductIds.contains(item.id)
+                                            ? const Color(0xFFE8F5E9)
+                                            : const Color(0xFFFFF3E0),
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(
+                                          color: _notifiedProductIds.contains(item.id)
+                                              ? const Color(0xFF81C784)
+                                              : const Color(0xFFFFB74D),
+                                        ),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            _notifiedProductIds.contains(item.id)
+                                                ? Icons.check_circle_rounded
+                                                : Icons.notifications_active_outlined,
+                                            size: 15,
+                                            color: _notifiedProductIds.contains(item.id)
+                                                ? const Color(0xFF2E7D32)
+                                                : const Color(0xFFE65100),
+                                          ),
+                                          const SizedBox(width: 4),
+                                          Text(
+                                            _notifiedProductIds.contains(item.id) ? 'Notified' : 'Notify Me',
+                                            style: GoogleFonts.poppins(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: _notifiedProductIds.contains(item.id)
+                                                  ? const Color(0xFF2E7D32)
+                                                  : const Color(0xFFE65100),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  )
+                                else if (qty == 0)
                                   InkWell(
                                     onTap: () => _incrementProduct(item),
                                     borderRadius: BorderRadius.circular(10),

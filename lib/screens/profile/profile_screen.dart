@@ -607,10 +607,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
             icon: Icons.local_shipping_outlined,
             iconBg: const Color(0xFFEAF5EE),
             iconColor: AppColors.primary,
-            title: 'Active Orders & Live Tracking',
-            subtitle: '1 Delivery in progress (5 min)',
-            badgeText: 'Active',
-            badgeColor: AppColors.accentOrange,
+            title: 'My Orders & Live Tracking',
+            subtitle: 'View live delivery status & order details',
             onTap: () {
               Navigator.push(
                 context,

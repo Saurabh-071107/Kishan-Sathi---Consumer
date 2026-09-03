@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../core/constants/app_colors.dart';
+import '../../core/state/auth_manager.dart';
 import '../../core/state/cart_manager.dart';
 import '../address/select_address_screen.dart';
 import '../categories/categories_screen.dart';
@@ -22,21 +23,22 @@ class CartScreen extends StatefulWidget {
 
 class _CartScreenState extends State<CartScreen> {
   final CartManager _cartManager = CartManager.instance;
-  String _deliveryAddress = '101, Green Vihar Society, Viman Nagar, Pune - 411014';
+  late String _deliveryAddress;
   
   List<dynamic> _recommendedProducts = [];
 
   @override
   void initState() {
     super.initState();
+    _deliveryAddress = AuthManager.instance.userAddress;
     _fetchRecommended();
   }
   
   Future<void> _fetchRecommended() async {
     try {
-      final data = await ApiService().getProduce();
+      final data = await ApiService().getProduce(darkstoreId: AuthManager.instance.darkstoreId);
       setState(() {
-        _recommendedProducts = data.take(6).toList(); // Show top 6 as recommended
+        _recommendedProducts = data.take(6).toList();
       });
     } catch (e) {
       // Ignored
@@ -241,7 +243,9 @@ class _CartScreenState extends State<CartScreen> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    '⚡ Delivering in 5 min to Home',
+                                    '⚡ Delivering in 5 min from ${AuthManager.instance.darkstoreName}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                     style: GoogleFonts.poppins(
                                       fontSize: 12.5,
                                       fontWeight: FontWeight.w700,

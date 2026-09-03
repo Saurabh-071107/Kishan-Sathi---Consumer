@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../core/constants/app_colors.dart';
+import '../../core/state/auth_manager.dart';
 import '../../core/state/cart_manager.dart';
+import '../../core/services/api_service.dart';
 import '../categories/category_product_list_screen.dart';
 import '../farmers/farmer_profile_screen.dart';
 import '../navigation/main_navigation_screen.dart';
@@ -21,6 +23,7 @@ class ProductDetailScreen extends StatefulWidget {
 class _ProductDetailScreenState extends State<ProductDetailScreen> {
   int _selectedPackIndex = 0;
   bool _isFavorite = false;
+  bool _isNotified = false;
   final CartManager _cartManager = CartManager.instance;
 
   late final List<Map<String, dynamic>> _packSizes;
@@ -29,6 +32,31 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
   void initState() {
     super.initState();
     _initPackSizes();
+  }
+
+  void _handleNotifyMe() async {
+    setState(() => _isNotified = true);
+    try {
+      await ApiService().requestStockNotification(
+        darkstoreId: widget.product.darkstoreId ?? AuthManager.instance.darkstoreId,
+        productName: widget.product.name,
+        itemId: widget.product.id,
+        consumerPhone: AuthManager.instance.userPhone,
+        consumerName: AuthManager.instance.userName,
+      );
+    } catch (_) {}
+
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          '🔔 Alert Set! We will notify you when ${widget.product.name} is restocked at ${widget.product.darkstoreName ?? AuthManager.instance.darkstoreName}.',
+          style: GoogleFonts.poppins(),
+        ),
+        backgroundColor: const Color(0xFF136B3B),
+        duration: const Duration(seconds: 3),
+      ),
+    );
   }
 
   void _initPackSizes() {
@@ -400,6 +428,43 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                         ],
                       ),
 
+                      if (!widget.product.isAvailable || widget.product.status == 'Out of Stock') ...[
+                        const SizedBox(height: 14),
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFFF3E0),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: const Color(0xFFFFB74D)),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.info_outline_rounded, color: Color(0xFFE65100), size: 22),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Currently Out of Stock',
+                                      style: GoogleFonts.poppins(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                        color: const Color(0xFFE65100),
+                                      ),
+                                    ),
+                                    Text(
+                                      'Unavailable at ${widget.product.darkstoreName ?? AuthManager.instance.darkstoreName}. Tap Notify Me below to get notified when fresh harvest arrives!',
+                                      style: GoogleFonts.poppins(fontSize: 11, color: const Color(0xFF5D4037)),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+
                       const SizedBox(height: 16),
                       const Divider(color: Color(0xFFEDE9DF), height: 1, thickness: 1),
                       const SizedBox(height: 14),
@@ -634,42 +699,77 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
 
                     const SizedBox(width: 24),
 
-                    // Add to Cart Button or Stepper
-                    Expanded(
-                      child: ListenableBuilder(
-                        listenable: _cartManager,
-                        builder: (context, _) {
-                          final cartQty = _cartManager.getItemQuantity(widget.product.id);
-
-                          if (cartQty == 0) {
-                            return ElevatedButton(
-                              onPressed: _onAddToCart,
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: AppColors.primary,
-                                foregroundColor: Colors.white,
-                                elevation: 0,
-                                padding: const EdgeInsets.symmetric(vertical: 14),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(12),
+                    // Add to Cart Button or Stepper OR Notify Me
+                    if (!widget.product.isAvailable || widget.product.status == 'Out of Stock')
+                      Expanded(
+                        child: ElevatedButton(
+                          onPressed: _handleNotifyMe,
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: _isNotified ? const Color(0xFF2E7D32) : const Color(0xFFE65100),
+                            foregroundColor: Colors.white,
+                            elevation: 0,
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                _isNotified ? Icons.check_circle_rounded : Icons.notifications_active_outlined,
+                                size: 18,
+                                color: Colors.white,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                _isNotified ? 'Alert Activated ✓' : 'Notify Me When Available',
+                                style: GoogleFonts.poppins(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white,
                                 ),
                               ),
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  const Icon(Icons.shopping_cart_outlined, size: 18, color: Colors.white),
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    'Add to Cart',
-                                    style: GoogleFonts.poppins(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w700,
-                                      color: Colors.white,
-                                    ),
+                            ],
+                          ),
+                        ),
+                      )
+                    else
+                      Expanded(
+                        child: ListenableBuilder(
+                          listenable: _cartManager,
+                          builder: (context, _) {
+                            final cartQty = _cartManager.getItemQuantity(widget.product.id);
+
+                            if (cartQty == 0) {
+                              return ElevatedButton(
+                                onPressed: _onAddToCart,
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: AppColors.primary,
+                                  foregroundColor: Colors.white,
+                                  elevation: 0,
+                                  padding: const EdgeInsets.symmetric(vertical: 14),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
                                   ),
-                                ],
-                              ),
-                            );
-                          }
+                                ),
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    const Icon(Icons.shopping_cart_outlined, size: 18, color: Colors.white),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      'Add to Cart',
+                                      style: GoogleFonts.poppins(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w700,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            }
 
                           return Row(
                             children: [

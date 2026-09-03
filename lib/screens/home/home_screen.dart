@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:lottie/lottie.dart';
 import '../../core/constants/app_colors.dart';
+import '../../core/state/auth_manager.dart';
 import '../../core/state/cart_manager.dart';
 import '../categories/categories_screen.dart';
 import '../categories/category_product_list_screen.dart';
@@ -27,34 +29,112 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  String _selectedLocation = 'Detecting GPS Location...';
-  String _selectedPincode = '411001';
+  String _selectedLocation = 'Jaipur Central Hub';
+  String _selectedPincode = '302001';
   bool _isLocating = false;
-  bool _isTrackingExpanded = false;
+  bool _isTrackingExpanded = true;
   final CartManager _cartManager = CartManager.instance;
+  final Set<String> _notifiedProductIds = {};
+  Timer? _orderPollTimer;
   
   bool _isLoadingProducts = true;
   List<Map<String, dynamic>> _popularProducts = [];
+  Map<String, dynamic>? _activeOrder;
 
   @override
   void initState() {
     super.initState();
+    _selectedPincode = AuthManager.instance.selectedPincode;
+    _selectedLocation = '${AuthManager.instance.selectedPincode} - ${AuthManager.instance.darkstoreName}';
+    AuthManager.instance.addListener(_onAuthChanged);
     _detectGPSLocation(showSnackbar: false);
     _fetchPopularProducts();
+    _fetchActiveOrder();
+
+    // Poll for live darkstore order updates every 4 seconds
+    _orderPollTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+      if (mounted) {
+        _fetchActiveOrder();
+      }
+    });
+  }
+
+  void _onAuthChanged() {
+    if (mounted) {
+      setState(() {
+        _selectedPincode = AuthManager.instance.selectedPincode;
+        _selectedLocation = '${AuthManager.instance.selectedPincode} - ${AuthManager.instance.darkstoreName}';
+      });
+      _fetchPopularProducts();
+      _fetchActiveOrder();
+    }
+  }
+
+  @override
+  void dispose() {
+    _orderPollTimer?.cancel();
+    AuthManager.instance.removeListener(_onAuthChanged);
+    super.dispose();
+  }
+
+  Future<void> _fetchActiveOrder() async {
+    try {
+      final orders = await ApiService().get('/consumers/orders') as List<dynamic>?;
+      if (orders != null && orders.isNotEmpty) {
+        final active = orders.firstWhere(
+          (o) => o['status'] == 'pending' || o['status'] == 'in_progress' || o['status'] == 'processing' || o['status'] == 'dispatched',
+          orElse: () => null,
+        );
+        if (mounted) {
+          setState(() {
+            _activeOrder = active != null ? Map<String, dynamic>.from(active as Map) : null;
+          });
+        }
+      } else {
+        if (mounted) {
+          setState(() {
+            _activeOrder = null;
+          });
+        }
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _activeOrder = null;
+        });
+      }
+    }
   }
 
   Future<void> _fetchPopularProducts() async {
     try {
-      final products = await ApiService().getProduce();
+      final activeDarkstoreId = AuthManager.instance.darkstoreId;
+      final products = await ApiService().getProduce(darkstoreId: activeDarkstoreId);
       setState(() {
-        _popularProducts = List<Map<String, dynamic>>.from(products.map((p) => {
-          'id': p['id']?.toString() ?? '1',
-          'name': p['product_name'] ?? 'Produce',
-          'price': '₹${p['price_per_kg']}',
-          'unit': '/ 1 kg',
-          'farmer': p['farmer_name'] ?? 'Farmer',
-          'image': _getImageForCategory(p['category']?.toString()),
-        })).take(6).toList(); // Show top 6
+        _popularProducts = List<Map<String, dynamic>>.from(products.map((p) {
+          final isOutOfStock = p['is_available'] == false ||
+              p['status'] == 'Out of Stock' ||
+              ((p['available_qty'] as num?)?.toDouble() ?? 10) <= 0;
+          final price = (p['price_per_unit'] as num?)?.toDouble() ??
+              (p['price_per_kg'] as num?)?.toDouble() ??
+              24.0;
+          final prodName = p['product_name']?.toString() ?? 'Produce';
+          return {
+            'id': p['id']?.toString() ?? '1',
+            'name': prodName,
+            'price': '₹${price.toStringAsFixed(0)}',
+            'raw_price': price,
+            'unit': '/ ${p['unit'] ?? "1 kg"}',
+            'raw_unit': p['unit'] ?? 'kg',
+            'farmer': p['farmer_name'] ?? 'Local Fresh Hub',
+            'image': _getImageForCategory(prodName),
+            'is_available': !isOutOfStock,
+            'available_qty': (p['available_qty'] as num?)?.toDouble() ?? 0.0,
+            'status': p['status']?.toString() ?? (isOutOfStock ? 'Out of Stock' : 'In Stock'),
+            'darkstore_id': p['darkstore_id']?.toString() ?? activeDarkstoreId,
+            'darkstore_name': p['darkstore_name']?.toString() ?? AuthManager.instance.darkstoreName,
+          };
+        })).take(8).toList();
         _isLoadingProducts = false;
       });
     } catch (e) {
@@ -64,14 +144,46 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  void _handleNotifyMe(Map<String, dynamic> prod) async {
+    final id = prod['id'] as String;
+    setState(() {
+      _notifiedProductIds.add(id);
+    });
+    try {
+      await ApiService().requestStockNotification(
+        darkstoreId: prod['darkstore_id']?.toString() ?? AuthManager.instance.darkstoreId,
+        productName: prod['name'] as String,
+        itemId: id,
+        consumerPhone: AuthManager.instance.userPhone,
+        consumerName: AuthManager.instance.userName,
+      );
+    } catch (_) {}
+
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('🔔 Notification set for ${prod['name']}! We will alert you when stock arrives at ${prod['darkstore_name'] ?? AuthManager.instance.darkstoreName}.'),
+        backgroundColor: const Color(0xFF136B3B),
+        duration: const Duration(seconds: 3),
+      ),
+    );
+  }
+
   String _getImageForCategory(String? cat) {
     if (cat == null) return 'assets/images/products/tomato.jpg';
     final lower = cat.toLowerCase();
+    if (lower.contains('tomato')) return 'assets/images/products/tomato.jpg';
+    if (lower.contains('potato') || lower.contains('aloo')) return 'assets/images/products/potato.jpg';
+    if (lower.contains('onion') || lower.contains('pyaz')) return 'assets/images/products/onion.jpg';
+    if (lower.contains('banana') || lower.contains('kela')) return 'assets/images/products/banana.jpg';
+    if (lower.contains('apple') || lower.contains('seb')) return 'assets/images/products/apple.jpg';
+    if (lower.contains('papaya')) return 'assets/images/products/papaya.jpg';
     if (lower.contains('veg')) return 'assets/images/products/tomato.jpg';
     if (lower.contains('fruit')) return 'assets/images/products/papaya.jpg';
-    if (lower.contains('grain')) return 'assets/images/products/wheat.jpg';
-    if (lower.contains('milk') || lower.contains('dairy')) return 'assets/images/products/milk.jpg';
-    if (lower.contains('oil')) return 'assets/images/products/oil.jpg';
+    if (lower.contains('grain') || lower.contains('wheat') || lower.contains('atta')) return 'assets/images/products/wheat.jpg';
+    if (lower.contains('rice') || lower.contains('chawal')) return 'assets/images/products/rice.jpg';
+    if (lower.contains('milk') || lower.contains('dairy') || lower.contains('ghee')) return 'assets/images/products/milk.jpg';
+    if (lower.contains('oil') || lower.contains('mustard')) return 'assets/images/products/oil.jpg';
     if (lower.contains('pulse') || lower.contains('dal')) return 'assets/images/products/moong_dal.jpg';
     return 'assets/images/products/tomato.jpg';
   }
@@ -298,20 +410,23 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ),
                     ElevatedButton(
-                      onPressed: () {
+                      onPressed: () async {
                         final val = pincodeController.text.trim();
                         if (val.length == 6) {
+                          await AuthManager.instance.resolveAndSetDarkstore(val);
                           setState(() {
                             _selectedPincode = val;
-                            _selectedLocation = '$val - Delivery Location';
+                            _selectedLocation = '$val - ${AuthManager.instance.darkstoreName}';
                           });
+                          if (!context.mounted) return;
                           Navigator.pop(context);
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
-                              content: Text('Delivery location set to $val (Deliver in 5 min)'),
+                              content: Text('Connected to ${AuthManager.instance.darkstoreName} (Deliver in 5 min)'),
                               backgroundColor: AppColors.primary,
                             ),
                           );
+                          _fetchPopularProducts();
                         }
                       },
                       style: ElevatedButton.styleFrom(
@@ -398,6 +513,134 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
               ),
+
+              const SizedBox(height: 16),
+
+              // Quick Darkstore Hub Selector
+              Text(
+                'Select Area Darkstore Hub',
+                style: GoogleFonts.poppins(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textDark,
+                ),
+              ),
+              const SizedBox(height: 8),
+
+              ...[
+                {
+                  'id': 'ds_jaipur_001',
+                  'name': 'Jaipur Central Hub',
+                  'district': 'Jaipur',
+                  'pincode': '302001',
+                },
+                {
+                  'id': 'ds_jodhpur_001',
+                  'name': 'Jodhpur Mandore Hub',
+                  'district': 'Jodhpur',
+                  'pincode': '342001',
+                },
+                {
+                  'id': 'ds_kota_001',
+                  'name': 'Kota Chambal Hub',
+                  'district': 'Kota',
+                  'pincode': '324001',
+                },
+                {
+                  'id': 'ds_ajmer_001',
+                  'name': 'Ajmer City Hub',
+                  'district': 'Ajmer',
+                  'pincode': '305001',
+                },
+                {
+                  'id': 'ds_udaipur_001',
+                  'name': 'Udaipur Mewar Hub',
+                  'district': 'Udaipur',
+                  'pincode': '313001',
+                },
+              ].map((ds) {
+                final isSelected = AuthManager.instance.darkstoreId == ds['id'];
+                return InkWell(
+                  onTap: () async {
+                    await AuthManager.instance.setDarkstore(
+                      id: ds['id']!,
+                      name: ds['name']!,
+                      pincode: ds['pincode']!,
+                      district: ds['district']!,
+                    );
+                    setState(() {
+                      _selectedPincode = ds['pincode']!;
+                      _selectedLocation = '${ds['pincode']} - ${ds['name']}';
+                    });
+                    if (!context.mounted) return;
+                    Navigator.pop(context);
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text('Switched to ${ds['name']} (Deliver in 5 min)'),
+                        backgroundColor: AppColors.primary,
+                      ),
+                    );
+                    _fetchPopularProducts();
+                  },
+                  borderRadius: BorderRadius.circular(10),
+                  child: Container(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: isSelected ? const Color(0xFFEAF5EE) : Colors.white,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: isSelected ? AppColors.primary : const Color(0xFFE8EDE4),
+                        width: isSelected ? 1.5 : 1,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          isSelected ? Icons.radio_button_checked : Icons.radio_button_off,
+                          size: 18,
+                          color: isSelected ? AppColors.primary : AppColors.textMuted,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                ds['name']!,
+                                style: GoogleFonts.poppins(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  color: isSelected ? AppColors.primary : AppColors.textDark,
+                                ),
+                              ),
+                              Text(
+                                'District: ${ds['district']} | Pincode: ${ds['pincode']} (5 Min Delivery)',
+                                style: GoogleFonts.poppins(
+                                  fontSize: 11,
+                                  color: AppColors.textMuted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (isSelected)
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: AppColors.primary,
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              'Active',
+                              style: GoogleFonts.poppins(fontSize: 10, color: Colors.white, fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                );
+              }),
 
               const SizedBox(height: 12),
             ],
@@ -1160,6 +1403,9 @@ class _HomeScreenState extends State<HomeScreen> {
                   final prod = products[index];
                   final id = prod['id'] as String;
                   final qty = _cartManager.getItemQuantity(id);
+                  final isOutOfStock = prod['is_available'] == false ||
+                      prod['status'] == 'Out of Stock' ||
+                      ((prod['available_qty'] as num?)?.toDouble() ?? 10) <= 0;
 
                   return InkWell(
                     onTap: () {
@@ -1167,10 +1413,17 @@ class _HomeScreenState extends State<HomeScreen> {
                         id: id,
                         name: prod['name'] as String,
                         subCategory: 'Popular Produce',
-                        price: double.tryParse((prod['price'] as String).replaceAll('₹', '')) ?? 24.0,
-                        unit: (prod['unit'] as String).replaceAll('/ ', ''),
+                        price: (prod['raw_price'] as num?)?.toDouble() ??
+                            double.tryParse((prod['price'] as String).replaceAll('₹', '')) ??
+                            24.0,
+                        unit: (prod['raw_unit'] ?? (prod['unit'] as String).replaceAll('/ ', '')).toString(),
                         harvestSource: prod['farmer'] as String,
                         imagePath: prod['image'] as String,
+                        isAvailable: !isOutOfStock,
+                        availableQty: (prod['available_qty'] as num?)?.toDouble() ?? 0.0,
+                        status: prod['status']?.toString() ?? (isOutOfStock ? 'Out of Stock' : 'In Stock'),
+                        darkstoreId: prod['darkstore_id']?.toString() ?? AuthManager.instance.darkstoreId,
+                        darkstoreName: prod['darkstore_name']?.toString() ?? AuthManager.instance.darkstoreName,
                       );
                       Navigator.push(
                         context,
@@ -1226,15 +1479,17 @@ class _HomeScreenState extends State<HomeScreen> {
                                   child: Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
                                     decoration: BoxDecoration(
-                                      color: Colors.white.withValues(alpha: 0.9),
+                                      color: isOutOfStock
+                                          ? const Color(0xFFD32F2F)
+                                          : Colors.white.withValues(alpha: 0.9),
                                       borderRadius: BorderRadius.circular(4),
                                     ),
                                     child: Text(
-                                      'Fresh',
+                                      isOutOfStock ? 'Out of Stock' : 'Fresh',
                                       style: GoogleFonts.poppins(
                                         fontSize: 8.5,
                                         fontWeight: FontWeight.w700,
-                                        color: AppColors.primary,
+                                        color: isOutOfStock ? Colors.white : AppColors.primary,
                                       ),
                                     ),
                                   ),
@@ -1258,13 +1513,15 @@ class _HomeScreenState extends State<HomeScreen> {
 
                           // Farmer Name
                           Text(
-                            prod['farmer'] as String,
+                            isOutOfStock
+                                ? 'Unavailable in ${prod['darkstore_name'] ?? "hub"}'
+                                : prod['farmer'] as String,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: GoogleFonts.poppins(
                               fontSize: 9.5,
                               fontWeight: FontWeight.w400,
-                              color: AppColors.textMuted,
+                              color: isOutOfStock ? const Color(0xFFD32F2F) : AppColors.textMuted,
                             ),
                           ),
 
@@ -1299,8 +1556,52 @@ class _HomeScreenState extends State<HomeScreen> {
                               ),
                               const SizedBox(width: 4),
 
-                              // Add / Quantity Stepper
-                              if (qty == 0)
+                              // Add / Quantity Stepper OR Notify Me
+                              if (isOutOfStock)
+                                InkWell(
+                                  onTap: () => _handleNotifyMe(prod),
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                                    decoration: BoxDecoration(
+                                      color: _notifiedProductIds.contains(id)
+                                          ? const Color(0xFFE8F5E9)
+                                          : const Color(0xFFFFF3E0),
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(
+                                        color: _notifiedProductIds.contains(id)
+                                            ? const Color(0xFF81C784)
+                                            : const Color(0xFFFFB74D),
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          _notifiedProductIds.contains(id)
+                                              ? Icons.check_circle_rounded
+                                              : Icons.notifications_active_outlined,
+                                          size: 13,
+                                          color: _notifiedProductIds.contains(id)
+                                              ? const Color(0xFF2E7D32)
+                                              : const Color(0xFFE65100),
+                                        ),
+                                        const SizedBox(width: 3),
+                                        Text(
+                                          _notifiedProductIds.contains(id) ? 'Notified' : 'Notify',
+                                          style: GoogleFonts.poppins(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w700,
+                                            color: _notifiedProductIds.contains(id)
+                                                ? const Color(0xFF2E7D32)
+                                                : const Color(0xFFE65100),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                )
+                              else if (qty == 0)
                                 InkWell(
                                   onTap: () => _incrementProduct(id, prod),
                                   borderRadius: BorderRadius.circular(8),
@@ -1364,8 +1665,137 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // 7. Track Your Order with Lottie Animation (Interactive on Homepage)
+  // 7. Track Your Order & Live Delivery Status (Visible on Homepage)
   Widget _buildTrackOrderSection(double maxWidth) {
+    if (_activeOrder == null) {
+      return Container(
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            colors: [Color(0xFFEAF5EE), Color(0xFFF3FAF5)],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: const Color(0xFFC8E6C9), width: 1.2),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.03),
+              blurRadius: 8,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: AppColors.primary,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Icon(Icons.bolt_rounded, color: Colors.white, size: 22),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Text(
+                            'Live Delivery Status',
+                            style: GoogleFonts.poppins(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.textDark,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF136B3B),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  width: 6,
+                                  height: 6,
+                                  decoration: const BoxDecoration(
+                                    color: Color(0xFF4ADE80),
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  '5-10 MINS',
+                                  style: GoogleFonts.poppins(
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Active Hub: ${AuthManager.instance.darkstoreName}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.poppins(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          color: AppColors.textMedium,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFFE2EDE4)),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceAround,
+                children: [
+                  _buildLiveBadgeItem('🌾 Direct Farm'),
+                  const Icon(Icons.arrow_forward_rounded, size: 13, color: AppColors.primary),
+                  _buildLiveBadgeItem('🏪 Hub Packing'),
+                  const Icon(Icons.arrow_forward_rounded, size: 13, color: AppColors.primary),
+                  _buildLiveBadgeItem('⚡ 5-Min Delivery'),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final orderId = _activeOrder!['id']?.toString() ?? '#ORD';
+    final status = (_activeOrder!['status']?.toString() ?? 'pending').toLowerCase();
+    final darkstoreName = _activeOrder!['darkstore_name']?.toString() ?? AuthManager.instance.darkstoreName;
+    final totalAmount = (_activeOrder!['total_amount'] as num?)?.toDouble() ?? 0.0;
+    final itemsList = _activeOrder!['items'] as List<dynamic>? ?? [];
+
+    final isConfirmed = status == 'pending' || status == 'accepted' || status == 'in_progress' || status == 'processing' || status == 'dispatched';
+    final isPacking = status == 'in_progress' || status == 'processing' || status == 'dispatched';
+    final isOutForDelivery = status == 'dispatched';
+
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
@@ -1429,12 +1859,16 @@ class _HomeScreenState extends State<HomeScreen> {
                         children: [
                           Row(
                             children: [
-                              Text(
-                                'Track Your Order',
-                                style: GoogleFonts.poppins(
-                                  fontSize: 15.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppColors.textDark,
+                              Flexible(
+                                child: Text(
+                                  'Track Your Order',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: GoogleFonts.poppins(
+                                    fontSize: 15.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.textDark,
+                                  ),
                                 ),
                               ),
                               const SizedBox(width: 6),
@@ -1457,7 +1891,9 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            'Order #KS-8921 • Out for Delivery',
+                            'Order $orderId • ${status.toUpperCase()}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: GoogleFonts.poppins(
                               fontSize: 12.5,
                               color: AppColors.textMedium,
@@ -1468,12 +1904,17 @@ class _HomeScreenState extends State<HomeScreen> {
                           Row(
                             children: [
                               const Icon(Icons.bolt_rounded, size: 14, color: AppColors.accentOrange),
-                              Text(
-                                'Arriving in 4 mins (Deliver in 5 min)',
-                                style: GoogleFonts.poppins(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: AppColors.accentOrange,
+                              const SizedBox(width: 2),
+                              Expanded(
+                                child: Text(
+                                  isOutForDelivery ? 'Out for Delivery • Arriving Soon' : 'Packing at $darkstoreName',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: GoogleFonts.poppins(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: AppColors.accentOrange,
+                                  ),
                                 ),
                               ),
                             ],
@@ -1536,7 +1977,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               ),
                               child: FractionallySizedBox(
                                 alignment: Alignment.centerLeft,
-                                widthFactor: 0.82,
+                                widthFactor: isOutForDelivery ? 0.85 : (isPacking ? 0.5 : 0.25),
                                 child: Container(
                                   decoration: BoxDecoration(
                                     color: AppColors.primary,
@@ -1565,13 +2006,16 @@ class _HomeScreenState extends State<HomeScreen> {
                           Positioned(
                             bottom: 24,
                             child: Container(
+                              constraints: BoxConstraints(maxWidth: maxWidth - 60),
                               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
                               decoration: BoxDecoration(
                                 color: AppColors.primary,
                                 borderRadius: BorderRadius.circular(12),
                               ),
                               child: Text(
-                                'Rider Rahul is 400m away',
+                                isOutForDelivery ? 'Rider is on the way' : 'Packing in $darkstoreName',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: GoogleFonts.poppins(
                                   fontSize: 11,
                                   fontWeight: FontWeight.w600,
@@ -1599,94 +2043,65 @@ class _HomeScreenState extends State<HomeScreen> {
 
                     _buildTrackingStep(
                       title: 'Order Placed & Confirmed',
-                      time: '10:15 AM',
-                      subtitle: 'Payment verified via Kisan Wallet',
-                      isCompleted: true,
-                      isCurrent: false,
+                      time: 'Live',
+                      subtitle: 'Directly linked to $darkstoreName',
+                      isCompleted: isConfirmed,
+                      isCurrent: !isPacking,
                     ),
                     _buildTrackingStep(
-                      title: 'Harvested from Ramdas Farm, Pune',
-                      time: '10:17 AM',
-                      subtitle: 'Direct farm produce verified by FPO #419',
-                      isCompleted: true,
-                      isCurrent: false,
+                      title: 'Sanitized Packing at Hub',
+                      time: '5-10 Min Slot',
+                      subtitle: 'Packed from $darkstoreName live inventory',
+                      isCompleted: isPacking,
+                      isCurrent: isPacking && !isOutForDelivery,
                     ),
                     _buildTrackingStep(
-                      title: 'Quality Checked & Sanitized Packing',
-                      time: '10:19 AM',
-                      subtitle: '100% organic grade A sorting passed',
-                      isCompleted: true,
-                      isCurrent: false,
-                    ),
-                    _buildTrackingStep(
-                      title: 'Out for Delivery (On the way)',
-                      time: 'ETA: 4 mins',
-                      subtitle: 'Rider Rahul Sharma (+91 98765 43210)',
-                      isCompleted: false,
-                      isCurrent: true,
+                      title: 'Out for Express Delivery',
+                      time: 'Fast Delivery',
+                      subtitle: 'Local Rider assigned',
+                      isCompleted: isOutForDelivery,
+                      isCurrent: isOutForDelivery,
                       isLast: true,
                     ),
 
                     const SizedBox(height: 16),
 
-                    // Rider Call & Help Buttons
+                    // Rider Call & View Details Buttons
                     Row(
                       children: [
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed: () {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text('Calling delivery partner Rahul...'),
-                                  backgroundColor: AppColors.primary,
-                                ),
-                              );
-                            },
-                            icon: const Icon(Icons.call_rounded, size: 16, color: AppColors.primary),
-                            label: Text(
-                              'Call Rider',
-                              style: GoogleFonts.poppins(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: AppColors.primary,
-                              ),
-                            ),
-                            style: OutlinedButton.styleFrom(
-                              side: const BorderSide(color: AppColors.primary),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              padding: const EdgeInsets.symmetric(vertical: 10),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
                         Expanded(
                           child: ElevatedButton.icon(
                             onPressed: () {
                               Navigator.push(
                                 context,
                                 MaterialPageRoute(
-                                  builder: (context) => const DeliveryTrackingScreen(),
+                                  builder: (context) => DeliveryTrackingScreen(
+                                    orderId: orderId,
+                                    orderDate: 'Today',
+                                    totalAmount: totalAmount,
+                                    totalItems: itemsList.length,
+                                    items: itemsList,
+                                    deliveryAddress: _activeOrder!['notes'] ?? AuthManager.instance.userAddress,
+                                  ),
                                 ),
                               );
                             },
                             icon: const Icon(Icons.receipt_long_rounded, size: 16, color: Colors.white),
                             label: Text(
-                              'My Order',
+                              'View Order Details',
                               style: GoogleFonts.poppins(
                                 fontSize: 13,
-                                fontWeight: FontWeight.w600,
+                                fontWeight: FontWeight.w700,
                                 color: Colors.white,
                               ),
                             ),
                             style: ElevatedButton.styleFrom(
                               backgroundColor: AppColors.primary,
+                              foregroundColor: Colors.white,
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(10),
                               ),
                               padding: const EdgeInsets.symmetric(vertical: 10),
-                              elevation: 0,
                             ),
                           ),
                         ),
@@ -1857,6 +2272,17 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           );
         }).toList(),
+      ),
+    );
+  }
+
+  Widget _buildLiveBadgeItem(String text) {
+    return Text(
+      text,
+      style: GoogleFonts.poppins(
+        fontSize: 11,
+        fontWeight: FontWeight.w600,
+        color: const Color(0xFF136B3B),
       ),
     );
   }
