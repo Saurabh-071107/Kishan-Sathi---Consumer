@@ -2,14 +2,17 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 class ApiService {
-  /// Override at build time, e.g. --dart-define=API_BASE_URL=http://192.168.1.10:3000/api
+  static const String _productionBaseUrl =
+      'https://kishan-sathi-backend-production.up.railway.app/api';
+
   static const String configuredBaseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'http://localhost:3000/api',
+    defaultValue: _productionBaseUrl,
   );
 
   static final List<String> _candidateBaseUrls = [
     configuredBaseUrl,
+    _productionBaseUrl,
     'http://localhost:3000/api',
     'http://192.168.107.214:3000/api',
     'http://192.168.46.23:3000/api',
@@ -41,20 +44,22 @@ class ApiService {
 
   Future<http.Response> _executeWithFallback(Future<http.Response> Function(String base) requestFn) async {
     try {
-      final res = await requestFn(_activeBaseUrl).timeout(const Duration(milliseconds: 3000));
+      final res = await requestFn(_activeBaseUrl).timeout(const Duration(milliseconds: 10000));
       return res;
     } catch (_) {
       for (final candidate in _candidateBaseUrls) {
         if (candidate == _activeBaseUrl) continue;
+        final isHttps = candidate.startsWith('https://');
+        final timeout = isHttps ? const Duration(milliseconds: 8000) : const Duration(milliseconds: 3000);
         try {
-          final res = await requestFn(candidate).timeout(const Duration(milliseconds: 2500));
+          final res = await requestFn(candidate).timeout(timeout);
           _activeBaseUrl = candidate;
           return res;
         } catch (_) {
           continue;
         }
       }
-      throw Exception('Could not connect to backend server. Make sure backend is running and phone is connected to computer/Wi-Fi.');
+      throw Exception('Could not connect to backend server.');
     }
   }
 
