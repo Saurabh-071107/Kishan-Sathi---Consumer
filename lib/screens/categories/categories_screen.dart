@@ -79,14 +79,18 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
   String? _getImageForCategory(String? cat) {
     if (cat == null) return 'assets/images/categories/vegetables.png';
     final lower = cat.toLowerCase();
-    if (lower.contains('veg')) return 'assets/images/categories/vegetables.png';
-    if (lower.contains('fruit')) return 'assets/images/categories/fruits.png';
-    if (lower.contains('grain')) return 'assets/images/categories/grains.png';
-    if (lower.contains('pulse')) return 'assets/images/categories/pulses.png';
-    if (lower.contains('spice')) return 'assets/images/categories/spices.png';
-    if (lower.contains('oil')) return 'assets/images/categories/oils.png';
+    if (lower.contains('veg'))    return 'assets/images/categories/vegetables.png';
+    if (lower.contains('leafy')) return 'assets/images/categories/vegetables.png';
+    if (lower.contains('fruit'))  return 'assets/images/categories/fruits.png';
+    if (lower.contains('grain'))  return 'assets/images/categories/grains.png';
+    if (lower.contains('pulse'))  return 'assets/images/categories/pulses.png';
+    if (lower.contains('spice'))  return 'assets/images/categories/spices.png';
+    if (lower.contains('oil'))    return 'assets/images/categories/oils.png';
     if (lower.contains('millet')) return 'assets/images/categories/millets.png';
-    if (lower.contains('dairy')) return 'assets/images/categories/dairy.png';
+    if (lower.contains('dairy') || lower.contains('milk')) return 'assets/images/categories/dairy.png';
+    if (lower.contains('dry'))    return 'assets/images/categories/dry_fruits.png';
+    if (lower.contains('herb') || lower.contains('condiment')) return 'assets/images/categories/spices.png';
+    if (lower.contains('organic') || lower.contains('special')) return 'assets/images/categories/grains.png';
     return 'assets/images/categories/vegetables.png';
   }
 
