@@ -42,9 +42,27 @@ class _SignInScreenState extends State<SignInScreen> {
       } catch (error) {
         if (!mounted) return;
         setState(() => _isLoading = false);
+        final errStr = error.toString().replaceAll("Exception:", "").trim();
+        if (errStr.toLowerCase().contains('not registered')) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: const Text('Number not registered yet. Please enter your name to complete sign up.'),
+              backgroundColor: AppColors.primary,
+              duration: const Duration(seconds: 3),
+            ),
+          );
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (context) => SignUpScreen(initialPhone: _phoneController.text.trim()),
+            ),
+          );
+          return;
+        }
+
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Sign in failed: ${error.toString().replaceAll("Exception:", "").trim()}'),
+            content: Text('Sign in failed: $errStr'),
             backgroundColor: AppColors.error,
           ),
         );
@@ -53,11 +71,12 @@ class _SignInScreenState extends State<SignInScreen> {
 
       if (!mounted) return;
       setState(() => _isLoading = false);
+      final userName = AuthManager.instance.userName;
       final darkstoreName = AuthManager.instance.darkstoreName;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Welcome! Connected to $darkstoreName',
+            userName.isNotEmpty ? 'Welcome, $userName! Connected to $darkstoreName' : 'Welcome! Connected to $darkstoreName',
             style: GoogleFonts.poppins(),
           ),
           backgroundColor: AppColors.primary,

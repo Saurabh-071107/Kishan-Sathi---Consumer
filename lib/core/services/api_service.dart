@@ -81,6 +81,17 @@ class ApiService {
     return _handleResponse(response);
   }
 
+  Future<dynamic> put(String endpoint, Map<String, dynamic> data) async {
+    final response = await _executeWithFallback(
+      (base) => http.put(
+        Uri.parse('$base$endpoint'),
+        headers: _headers,
+        body: jsonEncode(data),
+      ),
+    );
+    return _handleResponse(response);
+  }
+
   dynamic _handleResponse(http.Response response) {
     dynamic decoded;
     try {
@@ -239,6 +250,18 @@ class ApiService {
 
   Future<Map<String, dynamic>> getMe() async {
     final result = await get('/auth/me');
+    return result as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>> lookupMobile(String mobile) async {
+    final clean = mobile.replaceAll(RegExp(r'\D'), '');
+    final clean10 = clean.length > 10 ? clean.substring(clean.length - 10) : clean;
+    final result = await get('/auth/lookup?mobile=$clean10');
+    return result as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>> updateProfile(Map<String, dynamic> data) async {
+    final result = await put('/auth/profile', data);
     return result as Map<String, dynamic>;
   }
 }

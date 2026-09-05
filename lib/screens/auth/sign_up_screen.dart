@@ -5,8 +5,11 @@ import '../../core/state/auth_manager.dart';
 import '../navigation/main_navigation_screen.dart';
 import 'sign_in_screen.dart';
 
+import '../../core/services/api_service.dart';
+
 class SignUpScreen extends StatefulWidget {
-  const SignUpScreen({super.key});
+  final String? initialPhone;
+  const SignUpScreen({super.key, this.initialPhone});
 
   @override
   State<SignUpScreen> createState() => _SignUpScreenState();
@@ -15,15 +18,53 @@ class SignUpScreen extends StatefulWidget {
 class _SignUpScreenState extends State<SignUpScreen> {
   final _formKey = GlobalKey<FormState>();
   final _nameController = TextEditingController();
-  final _phoneController = TextEditingController();
+  late final TextEditingController _phoneController;
   final _emailController = TextEditingController();
   final _pincodeController = TextEditingController();
   bool _agreedToTerms = true;
   bool _isLoading = false;
+  String? _linkedUserName;
+
+  @override
+  void initState() {
+    super.initState();
+    _phoneController = TextEditingController(text: widget.initialPhone ?? '');
+    _phoneController.addListener(_onPhoneChanged);
+    if (widget.initialPhone != null && widget.initialPhone!.length == 10) {
+      _lookupExistingName(widget.initialPhone!);
+    }
+  }
+
+  void _onPhoneChanged() {
+    final text = _phoneController.text.replaceAll(RegExp(r'\D'), '');
+    if (text.length == 10) {
+      _lookupExistingName(text);
+    } else if (_linkedUserName != null) {
+      setState(() => _linkedUserName = null);
+    }
+  }
+
+  Future<void> _lookupExistingName(String phone) async {
+    try {
+      final res = await ApiService().lookupMobile(phone);
+      if (res['exists'] == true && res['data']?['fullName'] != null) {
+        final existingName = res['data']['fullName'].toString().trim();
+        if (mounted && existingName.isNotEmpty) {
+          setState(() {
+            _linkedUserName = existingName;
+            if (_nameController.text.trim().isEmpty) {
+              _nameController.text = existingName;
+            }
+          });
+        }
+      }
+    } catch (_) {}
+  }
 
   @override
   void dispose() {
     _nameController.dispose();
+    _phoneController.removeListener(_onPhoneChanged);
     _phoneController.dispose();
     _emailController.dispose();
     _pincodeController.dispose();
@@ -44,9 +85,13 @@ class _SignUpScreenState extends State<SignUpScreen> {
 
       setState(() => _isLoading = true);
 
+      final registeredName = (_linkedUserName != null && _linkedUserName!.isNotEmpty)
+          ? _linkedUserName!
+          : _nameController.text.trim();
+
       try {
         await AuthManager.instance.registerAccount(
-          name: _nameController.text.trim(),
+          name: registeredName,
           phone: _phoneController.text.trim(),
           pincode: _pincodeController.text.trim(),
           address: '${_pincodeController.text.trim()} - Delivery Address',
@@ -69,7 +114,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Account created! Connected to $darkstoreName',
+            'Account connected for $registeredName! Connected to $darkstoreName',
             style: GoogleFonts.poppins(),
           ),
           backgroundColor: AppColors.primary,
@@ -195,6 +240,33 @@ class _SignUpScreenState extends State<SignUpScreen> {
                   validator: (value) =>
                       (value == null || value.trim().length != 10) ? 'Enter valid 10-digit mobile number' : null,
                 ),
+                if (_linkedUserName != null && _linkedUserName!.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: AppColors.primaryLight,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: AppColors.primary.withValues(alpha: 0.3)),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.verified_rounded, color: AppColors.primary, size: 16),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Linked to registered identity: $_linkedUserName',
+                            style: GoogleFonts.poppins(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.primary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 16),
 
                 // Email (Optional)
